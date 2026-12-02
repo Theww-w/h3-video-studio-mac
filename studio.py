@@ -99,6 +99,42 @@ def join(paths,out,size):
 def scope(product,platform):
     return ROOT/hashlib.sha256(json.dumps([product,platform]).encode()).hexdigest()[:12]
 
+
+def import_h3_workflow(path):
+    graph=read(path)
+    if not isinstance(graph,dict) or not isinstance(graph.get('nodes'),list):
+        raise ValueError('请选择 ComfyUI 编辑器导出的工作流 JSON。')
+    nodes={n['id']:n for n in graph['nodes']}
+    links={link[0]:link for link in graph['links']}
+    conditioning=[n for n in nodes.values() if n['type']=='MiniMaxH3AudioConditioningT8' and n.get('mode',0)==0]
+    if not conditioning:
+        raise ValueError('未找到启用的 H3 T8 条件节点。')
+    fields=[('ref_images.ref_image_0','LoadImage','image'),
+            ('ref_images.ref_image_1','LoadImage','image'),('prompt','CR Prompt Text','prompt')]
+    bindings=[]
+    for slot,node_type,field in fields:
+        origins=set()
+        for condition in conditioning:
+            inputs={item['name']:item.get('link') for item in condition['inputs']}
+            connection=links.get(inputs.get(slot))
+            if connection is None:
+                raise ValueError(f'H3 条件节点缺少 {slot} 连线。')
+            origins.add(connection[1])
+        if len(origins)!=1:
+            raise ValueError(f'采样阶段未共用同一个 {slot} 输入。')
+        node=nodes[origins.pop()]
+        if node['type']!=node_type or node.get('mode',0)!=0:
+            raise ValueError(f'节点 {node["id"]} 需要启用并使用 {node_type}。')
+        bindings.append(f'{node["id"]}:{field}')
+    outputs=[str(n['id']) for n in nodes.values()
+             if n['type']=='VHS_VideoCombine' and n.get('mode',0)==0
+             and isinstance(n.get('widgets_values'),dict)
+             and n['widgets_values'].get('save_output')
+             and n['widgets_values'].get('format','').endswith('-mp4')]
+    if len(outputs)!=1:
+        raise ValueError('工作流需有一个启用且保存到磁盘的 MP4 输出节点。')
+    return (*bindings,outputs[0])
+
 def approve_for_long_video(batch, clip):
     info=read(batch/'记录.json')
     if not info.get('产品') or not info.get('平台'):
@@ -646,11 +682,15 @@ def gui():
             fields[title]=var
         local=batch/'runninghub.local.json'
         config=read(local) if local.is_file() else {}
+        labels=('产品图节点 ID:字段','12 宫格节点 ID:字段','提示词节点 ID:字段')
         if mode=='submit':
+            saved_inputs=config.get('inputs',[])
+            saved_bindings=[f'{item["nodeId"]}:{item["fieldName"]}' for item in saved_inputs]
+            if len(saved_bindings)!=3:
+                saved_bindings=['输入节点ID:image','输入节点ID:image','输入节点ID:prompt']
             field('工作流链接或数字 ID',config.get('workflowId',''))
-            field('产品图节点 ID:字段', '输入节点ID:image')
-            field('12 宫格节点 ID:字段','输入节点ID:image')
-            field('提示词节点 ID:字段','输入节点ID:prompt')
+            for label,value in zip(labels,saved_bindings):
+                field(label,value)
             field('MP4 输出节点 ID',config.get('outputNode',''))
             field('实例规格',config.get('instanceType','default'))
         existing_key=os.environ.get('RUNNINGHUB_API_KEY','')
@@ -713,6 +753,25 @@ def gui():
                 except OSError as error:
                     win.after(0,completed,str(error),True)
             threading.Thread(target=work,daemon=True).start()
+
+        def import_workflow():
+            filename=fd.askopenfilename(title='导入 ComfyUI 工作流 JSON',initialdir=batch,
+                                        filetypes=[('工作流 JSON','*.json')],parent=form)
+            if not filename:
+                return
+            try:
+                path=Path(filename)
+                first,second,prompt,output=import_h3_workflow(path)
+                archive=batch/PACK/('导入工作流_'+datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.json')
+                shutil.copyfile(path,archive)
+            except (ValueError,KeyError,TypeError,OSError) as error:
+                mb.showerror('工作流导入失败',str(error),parent=form)
+                return
+            for label,value in zip((*labels,'MP4 输出节点 ID'),(first,second,prompt,output)):
+                fields[label].set(value)
+            mb.showinfo('工作流已导入','已识别两个参考图、提示词和 MP4 输出。请填云端保存后的工作流 ID。',parent=form)
+        if mode=='submit':
+            ttk.Button(panel,text='导入工作流 JSON',command=import_workflow).grid(row=len(fields)+1,column=0,sticky='w',pady=(10,0))
         ttk.Button(panel,text='续查并下载' if mode=='resume' else '上传并提交 1 条',command=go).grid(row=len(fields)+1,column=1,sticky='e',pady=(10,0))
 
 
