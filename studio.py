@@ -458,39 +458,44 @@ def report(folder,data):
     parts=['''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>H3 · 镜头复核</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#f5f5f7;color:#1d1d1f;font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+body{margin:0;background:#0a1510;color:#effaf3;font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 main,nav{max-width:1100px;margin:auto;padding:0 24px}main{padding-bottom:50px}
-header{background:#ffffff;margin-bottom:24px}nav,.flex,summary,.line{display:flex;align-items:center;gap:12px}
-nav{justify-content:space-between;min-height:142px}.art{width:34%;height:auto;flex:none;background:transparent;cursor:auto}
-nav b{color:#0071e3}nav i{color:#86868b}nav time{margin-left:14px;color:#626268;font-size:13px}
+header{background:linear-gradient(115deg,#10271f,#163d34 62%,#17332b);margin-bottom:24px}nav,.flex,summary,.line{display:flex;align-items:center;gap:12px}
+nav{border-bottom:1px solid #345f50;justify-content:space-between;min-height:142px}.art{width:34%;height:auto;flex:none;background:transparent;cursor:auto}
+nav b{color:#93f4aa}nav i{color:#86868b}nav time{margin-left:14px;color:#b1c8bc;font-size:13px}
 nav h1{margin-top:10px}
 h1,h2,p{margin:0}h1{font-size:34px;line-height:1.18;letter-spacing:-.6px}h2{font-size:19px}
 .intro{padding:20px 0}.intro p{margin-top:5px}
-p,figcaption,.dim{color:#626268;font-size:14px}
-section,details{background:#ffffff;border:1px solid #e5e5ea;border-radius:20px;min-width:0;box-shadow:0 4px 18px #1d1d1f07}
+p,figcaption,.dim{color:#b1c8bc;font-size:14px}
+section,details{background:#10271f;border:1px solid #294f40;border-radius:20px;min-width:0;box-shadow:0 4px 18px #effaf307}
 .grid{display:grid;grid-template-columns:32% minmax(0,1fr);gap:18px;align-items:start}
-.player{background:#ffffff;color:#1d1d1f;overflow:hidden}.player h2,.player p{padding:14px 20px}.player p{color:#626268}
+.player{background:#10271f;color:#effaf3;overflow:hidden}.player h2,.player p{padding:14px 20px}.player p{color:#b1c8bc}
 video{display:block;width:100%;height:314px;background:#030c10}
 .review,.files,.notice{padding:20px 24px}.review h2,.files h2{margin-bottom:9px}
 .files,.notice{margin:16px 0}.files .flex{flex-wrap:wrap;gap:8px;margin-bottom:12px}
-a{color:#0066cc;text-decoration:none}.files a,.pill{font-size:14px;background:#eaf3ff;color:#0066cc;border-radius:8px;padding:5px 11px}
-.files a:hover{background:#dcecff}a:focus-visible,summary:focus-visible{outline:3px solid #0071e3}
-.list{padding:12px 0;border-top:1px solid #e9e9ee;margin-top:7px}
-.line{font-weight:600;flex-wrap:wrap;gap:8px}.file{flex:1;min-width:80px}.num{color:#626268;font-size:14px}
-.score{font-size:20px;letter-spacing:-.6px}.flag{font-size:13px;border-radius:20px;padding:3px 12px;background:#eeeeef;color:#525258}
-.ok{background:#e7f6ed;color:#186749}.bad{background:#fff1e5;color:#913b0b}
+a{color:#a7f4cf;text-decoration:none}.files a,.pill{font-size:14px;background:#1c4237;color:#a7f4cf;border-radius:8px;padding:5px 11px}
+.files a:hover{background:#285443}a:focus-visible,summary:focus-visible{outline:3px solid #93f4aa}
+.list{padding:12px 0;border-top:1px solid #293953;margin-top:7px}
+.line{font-weight:600;flex-wrap:wrap;gap:8px}.file{flex:1;min-width:80px}.num{color:#b1c8bc;font-size:14px}
+.score{font-size:20px;letter-spacing:-.6px}.flag{font-size:13px;border-radius:20px;padding:3px 12px;background:#293953;color:#d9e1f4}
+.ok{background:#143c38;color:#86edcb}.bad{background:#482d36;color:#ffc09b}
 .track{display:flex;gap:3px;margin:7px 0 3px}
-.track a{background:#4a9d78;height:12px;border-radius:3px}.track .warn{background:repeating-linear-gradient(135deg,#d25c35 0 6px,#ff9e6c 6px 10px)}
-.track a:hover{outline:2px solid #1d1d1f}.ticks{display:flex;justify-content:space-between;color:#626268;font-size:12px}
-.key{color:#186749}.alert{color:#913b0b}.subtitle{margin:24px 0 12px}
+.track a{background:#52cdb9;height:12px;border-radius:3px}.track .warn{background:repeating-linear-gradient(135deg,#d25c35 0 6px,#ff9e6c 6px 10px)}
+.track a:hover{outline:2px solid #effaf3}.ticks{display:flex;justify-content:space-between;color:#b1c8bc;font-size:12px}
+.key{color:#86edcb}.alert{color:#ffc09b}.subtitle{margin:24px 0 12px}
 details{margin:10px 0;overflow:hidden}summary{padding:16px 22px;cursor:pointer;list-style:none}
-summary::after{content:'＋';color:#0071e3;font-size:20px}details[open] summary::after{content:'−'}summary:hover{background:#f7f7fa}
-article{margin:0 20px 16px;border:1px solid #e8e8ec;border-radius:12px;overflow:hidden;scroll-margin-top:16px}
-article:target{outline:3px solid #0071e3}
-article .line{padding:9px 14px;background:#f7f7fa}article .bad{background:#fff1e5}
+summary::after{content:'＋';color:#93f4aa;font-size:20px}details[open] summary::after{content:'−'}summary:hover{background:#1a382d}
+article{margin:0 20px 16px;border:1px solid #30405f;border-radius:12px;overflow:hidden;scroll-margin-top:16px}
+article:target{outline:3px solid #93f4aa}
+article .line{padding:9px 14px;background:#1a382d}article .bad{background:#482d36}
 .frames{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:12px}
-figure{margin:0;text-align:center}img{display:block;width:100%;height:220px;object-fit:contain;background:#f0f0f3;border-radius:8px;cursor:zoom-in}
-figcaption{margin-top:5px}figcaption b{color:#1d1d1f}.note{padding:0 22px 18px}
+figure{margin:0;text-align:center}img{display:block;width:100%;height:220px;object-fit:contain;background:#0a1510;border-radius:8px;cursor:zoom-in}
+figcaption{margin-top:5px}figcaption b{color:#effaf3}.note{padding:0 22px 18px}
+@media(prefers-reduced-motion:no-preference){
+main{animation:arrive .24s ease-out both}
+@keyframes arrive{from{opacity:.65;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+.files a,summary{transition:background-color .16s ease}
+}
 @media(max-width:720px){.grid{grid-template-columns:1fr}nav,main{padding-inline:14px}nav time{font-size:11px}nav{font-size:15px;flex-direction:column;align-items:start;gap:0}.intro{padding:18px 0 6px}.art{width:100%;max-height:136px;align-self:center}h1{font-size:24px}.review,.files{padding:16px}video{height:270px}summary{padding:13px}.frames{gap:4px;padding:6px}article{margin:0 9px 12px}img{height:145px}figcaption{font-size:12px}figcaption b{display:block}}
 </style>''']
     date=datetime.strptime(folder.name[:15],'%Y%m%d-%H%M%S').strftime('%Y.%m.%d　%H:%M') if folder.name[:8].isdigit() else ''
@@ -555,11 +560,11 @@ def gui():
     from tkinter import ttk, filedialog as fd, messagebox as mb, simpledialog
     win=tk.Tk()
     win.title('H3  ·  本地视频工作站')
-    ink,muted,cyan,pale,base,line='#1d1d1f','#626268','#0071e3','#eaf3ff','#f5f5f7','#d2d2d7'
+    ink,muted,cyan,pale,base,line='#eef3ff','#b1c8bc','#83f4a0','#1c4237','#0a1510','#365c50'
     win.configure(bg=base)
     style=ttk.Style(win)
     style.theme_use('clam')
-    def font(size,b=False): return ('PingFang SC',-size,'bold' if b else 'normal')
+    def font(size,b=False): return ('PingFang SC' if sys.platform=='darwin' else 'Microsoft YaHei UI',-size,'bold' if b else 'normal')
     from PIL import ImageDraw, ImageTk
     button_images=[]
     def button_background(color):
@@ -568,7 +573,7 @@ def gui():
         photo=ImageTk.PhotoImage(image)
         button_images.append(photo)
         return photo
-    for key,bg,fg,hover in [('Go',cyan,'white','#0064cc'),('Soft',pale,cyan,'#dcecff'),('Plain',base,muted,'#e9e9ee'),('Dark','#f1f1f4',ink,'#e5e5ea')]:
+    for key,bg,fg,hover in [('Go',cyan,'#071e13','#b1ffcb'),('Soft',pale,cyan,'#2a5b49'),('Plain',base,muted,'#1b382e'),('Dark','#214c3d',ink,'#315f4c')]:
         s=key+'.TButton'
         border=key+'.surface'
         style.element_create(border,'image',button_background(bg),
@@ -577,14 +582,14 @@ def gui():
         style.layout(s,[(border,{'sticky':'nsew','children':[
             ('Button.focus',{'sticky':'nsew','children':[
                 ('Button.padding',{'sticky':'nsew','children':[('Button.label',{'sticky':'nsew'})]})]})]})])
-        style.configure(s,background='white' if key=='Dark' else base,foreground=fg,font=font(14,True),padding=(13,5 if key=='Dark' else 8),borderwidth=0,focuscolor=fg)
+        style.configure(s,background='#10271f' if key=='Dark' else base,foreground=fg,font=font(14,True),padding=(13,5 if key=='Dark' else 8),borderwidth=0,focuscolor=fg)
         style.map(s,foreground=[('disabled',muted)])
-    style.configure('TEntry',padding=6,fieldbackground=base,insertcolor=ink,selectbackground='#0066cc',selectforeground='white',foreground=ink,bordercolor=line,lightcolor=base,darkcolor=base)
+    style.configure('TEntry',padding=6,fieldbackground=base,insertcolor=ink,selectbackground='#2e6859',selectforeground='white',foreground=ink,bordercolor=line,lightcolor=base,darkcolor=base)
     style.map('TEntry',bordercolor=[('focus',cyan)])
     style.configure('TCheckbutton',background=base,foreground=ink,indicatorbackground=cyan,indicatorforeground=base,font=font(14))
     style.map('TCheckbutton',background=[('active',base)])
-    def panel(parent,bg='#ffffff',**kw):return tk.Frame(parent,bg=bg,**kw)
-    def rounded_panel(parent,radius=16,fill='white',**padding):
+    def panel(parent,bg='#10271f',**kw):return tk.Frame(parent,bg=bg,**kw)
+    def rounded_panel(parent,radius=16,fill='#10271f',**padding):
         shell=panel(parent,parent['bg'])
         surface=tk.Canvas(shell,highlightthickness=0,bg=shell['bg'])
         surface.place(relwidth=1,relheight=1)
@@ -605,8 +610,80 @@ def gui():
         b=ttk.Button(parent,text=text,command=fn,style=kind+'.TButton',cursor='hand2',width=width)
         actions.append(b)
         return b
-    head=panel(win,'#ffffff',padx=24,pady=12)
-    head.pack(fill='x')
+    import random
+    background=tk.Canvas(win,highlightthickness=0,bg=base)
+    background.place(relwidth=1,relheight=1)
+    rng=random.Random()
+    particles=[]
+    size=[1,1]
+    glow_x=glow_y=0
+    sprite=Image.new('RGBA',(180,180))
+    sprite.putdata([(91,234,101,round(42*max(0,1-math.hypot(x-90,y-90)/90)**2))
+                    for y in range(180) for x in range(180)])
+    glow=ImageTk.PhotoImage(sprite)
+    glow_id=background.create_image(-180,-180,image=glow)
+    def gradient(event):
+        w,h=event.width,event.height
+        size[:]=w,h
+        background.delete('haze')
+        for row in range(48):
+            t=row/47
+            color='#%02x%02x%02x'%(int(8+4*t),int(11+12*t),int(10+6*t))
+            background.create_rectangle(0,h*row/48,w,h*(row+1)/48+1,fill=color,outline='',tags='haze')
+        for x in range(0,w,74):
+            background.create_line(x,0,x,h,fill='#17251d',tags='haze')
+        for y in range(0,h,74):
+            background.create_line(0,y,w,y,fill='#17251d',tags='haze')
+        background.tag_lower('haze')
+        for dot in particles:
+            dot[1]%=w
+            dot[2]%=h
+    background.bind('<Configure>',gradient)
+    for i in range(72):
+        radius=rng.uniform(.85,2.1)
+        color=('#5bea65','#95cda7','#315842')[i%3]
+        item=background.create_oval(0,0,0,0,fill=color,outline='')
+        particles.append([item,rng.uniform(0,940),rng.uniform(0,730),rng.uniform(-.5,.5),rng.uniform(-.5,.5),radius])
+    def drift():
+        nonlocal glow_x,glow_y
+        w,h=size
+        if win.winfo_viewable() and w>1 and h>1:
+            screen_x,screen_y=win.winfo_pointerxy()
+            x,y=screen_x-win.winfo_rootx(),screen_y-win.winfo_rooty()
+            inside=0<=x<w and 0<=y<h
+            if inside:
+                glow_x+=(x-glow_x)*.24
+                glow_y+=(y-glow_y)*.24
+                background.coords(glow_id,glow_x,glow_y)
+                background.itemconfigure(glow_id,state='normal')
+            else:
+                background.itemconfigure(glow_id,state='hidden')
+            for dot in particles:
+                item,dx,dy,vx,vy,r=dot
+                if x is not None and 0<=x<w and 0<=y<h:
+                    distance=math.hypot(x-dx,y-dy)
+                    if 7<distance<140:
+                        pull=.8*(1-distance/140)/distance
+                        vx+=(x-dx)*pull
+                        vy+=(y-dy)*pull
+
+                dot[1]=(dx+vx)%w
+                dot[2]=(dy+vy)%h
+                background.coords(item,dot[1]-r,dot[2]-r,dot[1]+r,dot[2]+r)
+        win.after(33,drift)
+    win.after(0,drift)
+    head=panel(win,'#14382d',padx=25,pady=14)
+    head.pack(fill='x',padx=22,pady=(24,0))
+    banner=tk.Canvas(head,highlightthickness=0,bg=head['bg'])
+    banner.place(relx=0,rely=0,relwidth=1,relheight=1)
+    def paint_banner(event):
+        banner.delete('band')
+        for i in range(56):
+            t=i/55
+            color='#%02x%02x%02x'%(round(20-10*t),round(56-34*t),round(45-19*t))
+            banner.create_rectangle(event.width*i/56,0,event.width*(i+1)/56+1,event.height,
+                                    fill=color,outline='',tags='band')
+    banner.bind('<Configure>',paint_banner)
     with Image.open(HOME/'studio-art.png') as art:
         thumbnail=art.resize((312,104),Image.Resampling.LANCZOS).convert('RGBA')
     mask=Image.new('L',thumbnail.size)
@@ -618,23 +695,23 @@ def gui():
     brand.pack(side='left')
     title=panel(brand,head['bg'])
     title.pack(anchor='w')
-    label(title,'H3',30,ink,True).pack(side='left')
-    label(title,' / ',22,'#86868b').pack(side='left',padx=4)
+    label(title,'H3',30,cyan,True).pack(side='left')
+    label(title,' / ',22,'#87ddc6').pack(side='left',padx=4)
     label(title,'视频工作站',26,ink,True).pack(side='left')
-    label(brand,'●  离线运行     ·     手动导入     ·     补生成 0 次',13,muted).pack(anchor='w',pady=(4,10))
+    label(brand,'对标素材  /  抽帧  /  云端生成',13,muted).pack(anchor='w',pady=(4,10))
     tools=panel(brand,head['bg'])
     tools.pack(anchor='w')
     box=panel(win,base,padx=22,pady=14)
-    box.pack(fill='both',expand=True)
-    for i,w in enumerate([4,5]):box.columnconfigure(i,weight=w,uniform='columns')
+    box.pack(fill='both',expand=True,padx=22,pady=(22,25))
+    for i,w in enumerate([4,6]):box.columnconfigure(i,weight=w,uniform='columns')
     box.rowconfigure(0,weight=1)
     def card(i,title):
-        shell,c=rounded_panel(box,padx=15,pady=11)
+        shell,c=rounded_panel(box,padx=17,pady=12)
         shell.grid(row=0,column=i,sticky='nsew',padx=(0,7) if i==0 else (7,0))
         c.columnconfigure(0,weight=1)
         titlebar=panel(c)
         titlebar.grid(row=0,sticky='ew',pady=(0,5))
-        label(titlebar,title,19,ink,True).pack(side='left')
+        label(titlebar,title,19,'#b1ffd0',True).pack(side='left')
         for j in range(1,5):c.rowconfigure(j,weight=1,uniform='rows')
         return c
     left=card(0,'批次信息')
@@ -691,7 +768,7 @@ def gui():
                 win.after(0,completed,None,str(error))
         threading.Thread(target=work,daemon=True).start()
     for i,(title,hint) in enumerate([('对标视频','1 条视频  ·  1–300 秒'),('产品三视图','1 张合图或 3 张单图'),('H3 候选视频','可多选  ·  每条 15–30 秒'),('原始提示词','选填  ·  UTF-8 文本文件')]):
-        shell,row=rounded_panel(right,11,'#f5f5f7',padx=9)
+        shell,row=rounded_panel(right,11,'#18382d',padx=9)
         shell.grid(row=i+1,sticky='nsew',pady=3)
         button(row,'选择文件',lambda i=i:pick(i)).pack(side='right',padx=(10,0))
         if i==0:
@@ -721,8 +798,20 @@ def gui():
     ttk.Checkbutton(box,text='拼接 2–3 分钟长片',variable=long_video).grid(row=2,column=1,sticky='e')
     bar=panel(box,base)
     bar.grid(row=3,columnspan=2,sticky='ew',pady=(10,0))
-    status=label(bar,'初次使用？可先运行自制样片。',13,muted)
-    status.pack(side='left')
+    status_row=panel(box,base)
+    status_row.grid(row=4,columnspan=2,sticky='ew',pady=(12,0))
+    meter=tk.Canvas(status_row,width=32,height=18,bg=base,highlightthickness=0)
+    meter.pack(side='left',padx=(0,8))
+    dots=[meter.create_oval(x,6,x+5,11,fill=line,outline='') for x in (3,13,23)]
+    def animate_status(step=0):
+        listening=monitor_stop is not None and not monitor_stop.is_set()
+        busy=listening or any(control.instate(['disabled']) for control in actions)
+        for index,dot in enumerate(dots):
+            color=cyan if busy and index==step%3 else '#87ddc6' if busy else line
+            meter.itemconfigure(dot,fill=color)
+        win.after(210,animate_status,step+1)
+    status=label(status_row,'初次使用？可先运行自制样片。',13,muted)
+    status.pack(side='left',fill='x',expand=True)
 
     last=None
     def finish(folder,error):
@@ -1005,13 +1094,14 @@ def gui():
     button(tools,'确认规则',reuse,'Dark').pack(side='left',padx=8)
     button(tools,'RunningHub',runninghub_dialog,'Dark').pack(side='left')
     button(tools,'通过并入长片',approve_clip,'Dark').pack(side='left',padx=(8,0))
-    button(bar,'评分并拼接',lambda:start('mix'),'Go',12).pack(side='right')
+    button(bar,'评分并拼接',lambda:start('mix'),'Soft',12).pack(side='right')
     button(bar,'只做参考包',lambda:start('pack'),'Soft',11).pack(side='right',padx=10)
     button(bar,'运行样片',lambda:start('demo'),'Plain').pack(side='right')
-    watch_button=button(bar,'批量监听',batch_watch,'Soft')
+    watch_button=button(bar,'批量监听',batch_watch,'Go')
     watch_button.pack(side='right',padx=(0,8))
     win.update_idletasks()
     win.minsize(804,win.winfo_reqheight())
+    win.after(0,animate_status)
     win.geometry(f'940x{max(win.winfo_reqheight(),676)}')
 
     if '--ui-test' in sys.argv: win.after(350,win.destroy)
