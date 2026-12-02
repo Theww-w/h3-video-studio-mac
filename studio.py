@@ -1,4 +1,4 @@
-import os, sys, json, math, hashlib, shutil, subprocess, threading, webbrowser, html
+import os, sys, json, math, hashlib, shutil, subprocess, threading, webbrowser, html, time
 from pathlib import Path
 from datetime import datetime
 import numpy as np
@@ -351,6 +351,82 @@ def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,
     report(folder,info)
     return folder
 
+
+def watch_reference_folder(folder,product,platform,views,seconds,stop,log,cloud=None):
+    """Wait for each file to settle, then build one reference package per unique video."""
+    group=scope(product,platform)
+    group.mkdir(parents=True,exist_ok=True)
+    seen=set()
+    for path in group.glob('*/记录.json'):
+        try:
+            seen.add(read(path).get('批量来源SHA256'))
+        except (ValueError,OSError):
+            continue
+    snapshots={}
+    attempted=set()
+    submissions=0
+    next_query=0
+    pending={}
+    def cloud_request(mode,batch,key,config=None):
+        args=[sys.executable,'-EsB','-X','utf8',str(HOME/'runninghub.py'),mode,str(batch),'--wait','0']
+        if config:
+            args+=['--config',str(config)]
+        return subprocess.run(args,env={**os.environ,'RUNNINGHUB_API_KEY':key},
+                              capture_output=True,encoding='utf-8',errors='replace')
+    while not stop.is_set():
+        if pending and time.monotonic()>=next_query:
+            next_query=time.monotonic()+15
+            for batch,key in list(pending.items()):
+                if stop.is_set():
+                    break
+                result=cloud_request('resume',batch,key)
+                if any((batch/CLIP).glob('RunningHub_*.mp4')):
+                    pending.pop(batch)
+                    log('已下载成片 '+batch.name)
+                elif result.returncode and 'RunningHub 返回错误码' in result.stderr:
+                    pending.pop(batch)
+                    log('云端任务未完成：'+result.stderr.strip())
+        for source in sorted(folder.iterdir()):
+            if stop.is_set():
+                break
+            if not source.is_file() or source.suffix.lower() not in ('.mp4','.mov','.mkv','.webm'):
+                continue
+            state=source.stat()
+            signature=(state.st_size,state.st_mtime_ns)
+            if snapshots.get(source)!=signature:
+                snapshots[source]=signature
+                continue
+            try:
+                checksum=digest(source)
+                if checksum in seen or checksum in attempted:
+                    continue
+                attempted.add(checksum)
+                log('处理 '+source.name)
+                batch=run(product,platform,f'批量目录 · {source.name}',source,views,[],seconds=seconds,log=log)
+                record=batch/'记录.json'
+                info=read(record)
+                info['批量来源SHA256']=checksum
+                save(record,info)
+                seen.add(checksum)
+                if cloud and submissions<cloud[2]:
+                    config,key,limit=cloud
+                    local=batch/'runninghub.local.json'
+                    save(local,config)
+                    submissions+=1
+                    result=cloud_request('submit',batch,key,local)
+                    if result.returncode:
+                        log('云端提交失败，停止本轮云端队列。'+result.stderr.strip())
+                        cloud=None
+                    else:
+                        if not any((batch/CLIP).glob('RunningHub_*.mp4')):
+                            pending[batch]=key
+                        log(result.stdout.strip().splitlines()[-1])
+                else:
+                    log('参考包已保存 '+batch.name)
+            except (RuntimeError,ValueError,OSError) as error:
+                log(f'{source.name} 处理失败：{error}')
+        stop.wait(2)
+
 def report(folder,data):
     shutil.copyfile(HOME/'studio-art.png',folder/'studio-art.png')
     esc=html.escape
@@ -656,6 +732,81 @@ def gui():
             except Exception as e: win.after(0,finish,None,str(e))
         threading.Thread(target=work).start()
 
+
+    monitor_stop=None
+    def batch_watch():
+        nonlocal monitor_stop
+        if monitor_stop and not monitor_stop.is_set():
+            monitor_stop.set()
+            status.config(text='正在停止监听，已发起的任务可续查。')
+            return
+        product,platform=(v.get().strip() for v in fields[:2])
+        if not product or not platform or len(paths[1]) not in (1,3) or not allowed.get():
+            mb.showerror('批量监听','请填写产品、平台，选择三视图并确认素材授权。',parent=win)
+            return
+        folder=fd.askdirectory(title='选择视频投放目录',parent=win)
+        if not folder:
+            return
+        try:
+            seconds=int(params[0].get())
+            if not 15<=seconds<=30:
+                raise ValueError()
+        except ValueError:
+            mb.showerror('批量监听','目标时长请输入 15–30 秒。',parent=win)
+            return
+        limit=simpledialog.askinteger('本轮自动提交额度','填写本轮最多提交条数。0 表示仅自动抽帧和出参考包。',
+                                      minvalue=0,maxvalue=100,initialvalue=0,parent=win)
+        if limit is None:
+            return
+        cloud=None
+        if limit:
+            filename=fd.askopenfilename(title='选择已有云端工作流映射 runninghub.local.json',
+                                        initialdir=ROOT,filetypes=[('节点映射 JSON','*.json')],parent=win)
+            if not filename:
+                return
+            try:
+                original=read(Path(filename))
+                if not str(original.get('workflowId','')).isdigit() or not str(original.get('outputNode','')).isdigit():
+                    raise ValueError('配置缺少云端工作流 ID 或输出节点。')
+                images=[item for item in original['inputs'] if 'file' in item]
+                texts=[item for item in original['inputs'] if 'textFile' in item]
+                if len(images)!=2 or len(texts)!=1 or len(original['inputs'])!=3 or len(paths[1])!=1:
+                    raise ValueError('自动队列需要一张产品三视合图、一个宫格节点和一个提示词节点。')
+                config=dict(original)
+                config['inputs']=[dict(images[0],file=f'{PACK}/Picture_001.png'),
+                                  dict(images[1],file=f'{PACK}/对标12宫格.jpg'),
+                                  dict(texts[0],textFile=f'{PACK}/初版.txt')]
+            except (ValueError,KeyError,TypeError,OSError) as error:
+                mb.showerror('批量监听',str(error),parent=win)
+                return
+            key=os.environ.get('RUNNINGHUB_API_KEY') or simpledialog.askstring('RunningHub','输入 API 密钥，仅用于本轮',show='*',parent=win)
+            if not key:
+                return
+            if not mb.askyesno('开启自动上传',f'目录内符合条件的视频将自动处理并最多提交 {limit} 条，可能消耗额度。确认这些文件都可以上传？',parent=win):
+                return
+            cloud=(config,key,limit)
+        monitor_stop=threading.Event()
+        event=monitor_stop
+        views=paths[1][:]
+        status.config(text='正在监听视频目录…')
+        watch_button.config(text='停止监听')
+        def log(message):
+            win.after(0,lambda:status.config(text=message[:68]))
+        def finish():
+            nonlocal monitor_stop
+            if monitor_stop is event:
+                monitor_stop=None
+                watch_button.config(text='批量监听')
+                status.config(text='批量监听已停止。')
+        def work():
+            try:
+                watch_reference_folder(Path(folder),product,platform,views,seconds,event,log,cloud)
+            except OSError as error:
+                win.after(0,mb.showerror,'批量监听',str(error))
+            finally:
+                win.after(0,finish)
+        threading.Thread(target=work,daemon=True).start()
+
     def runninghub_dialog():
         batch_name=fd.askdirectory(title='选择要提交或续查的工作站批次',initialdir=last or ROOT,parent=win)
         if not batch_name:
@@ -827,6 +978,8 @@ def gui():
     button(bar,'评分并拼接',lambda:start('mix'),'Go',12).pack(side='right')
     button(bar,'只做参考包',lambda:start('pack'),'Soft',11).pack(side='right',padx=10)
     button(bar,'运行样片',lambda:start('demo'),'Plain').pack(side='right')
+    watch_button=button(bar,'批量监听',batch_watch,'Soft')
+    watch_button.pack(side='right',padx=(0,8))
     win.update_idletasks()
     win.minsize(804,win.winfo_reqheight())
     win.geometry(f'940x{max(win.winfo_reqheight(),676)}')
