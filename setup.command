@@ -11,7 +11,7 @@ if [ ! -x "$brew" ]; then
   exit 1
 fi
 export PATH="/opt/homebrew/bin:$PATH"
-"$brew" install python@3.12 python-tk@3.12 ffmpeg
+"$brew" install python@3.12 python-tk@3.12 ffmpeg yt-dlp
 /opt/homebrew/bin/python3.12 -m venv .venv
 .venv/bin/python -m pip install --only-binary=:all: numpy==1.26.4 Pillow==11.3.0 opencv-python-headless==4.11.0.86 onnxruntime==1.22.1
 .venv/bin/python -B -c 'import platform, tkinter, cv2, PIL, onnxruntime; assert platform.machine() == "arm64"; print("依赖检查通过")'

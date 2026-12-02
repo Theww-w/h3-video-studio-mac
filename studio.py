@@ -5,6 +5,7 @@ import numpy as np
 import cv2
 import onnxruntime as ort
 from PIL import Image, ImageOps
+from reference_download import download_reference
 
 HOME = Path(__file__).resolve().parent
 ROOT = HOME/'批次'
@@ -366,7 +367,7 @@ def demo():
 
 def gui():
     import tkinter as tk
-    from tkinter import ttk, filedialog as fd, messagebox as mb
+    from tkinter import ttk, filedialog as fd, messagebox as mb, simpledialog
     win=tk.Tk()
     win.title('H3  ·  本地视频工作站')
     ink,muted,cyan,pale,base,line='#1d1d1f','#626268','#0071e3','#eaf3ff','#f5f5f7','#d2d2d7'
@@ -475,10 +476,41 @@ def gui():
         if files:
             if i in (0,3) and len(files)!=1: return mb.showerror('文件数量','此项只选一个文件。')
             setfiles(i,files)
+    def download():
+        if not allowed.get():
+            mb.showinfo('素材授权','请先勾选你有权下载和使用此素材。')
+            return
+        url=simpledialog.askstring('从链接下载对标','粘贴视频网页链接或媒体文件链接',parent=win)
+        if not url or not url.strip():
+            return
+        for control in actions:
+            control.configure(state='disabled')
+        status.config(text='正在下载对标视频…')
+        def completed(path,error):
+            for control in actions:
+                control.configure(state='normal')
+            if error:
+                status.config(text='对标下载失败。')
+                mb.showerror('下载失败',error)
+                return
+            setfiles(0,[path])
+            fields[2].set(url.strip())
+            status.config(text='对标已下载并选中。')
+        def work():
+            folder=ROOT/'链接下载'/datetime.now().strftime('%Y%m%d-%H%M%S-%f')/REF
+            try:
+                path=download_reference(url,folder,HOME/'runtime')
+                probe(path)
+                win.after(0,completed,path,None)
+            except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as error:
+                win.after(0,completed,None,str(error))
+        threading.Thread(target=work,daemon=True).start()
     for i,(title,hint) in enumerate([('对标视频','1 条视频  ·  1–300 秒'),('产品三视图','1 张合图或 3 张单图'),('H3 候选视频','可多选  ·  每条 15–30 秒'),('原始提示词','选填  ·  UTF-8 文本文件')]):
         shell,row=rounded_panel(right,11,'#f5f5f7',padx=9)
         shell.grid(row=i+1,sticky='nsew',pady=3)
         button(row,'选择文件',lambda i=i:pick(i)).pack(side='right',padx=(10,0))
+        if i==0:
+            button(row,'链接下载',download).pack(side='right',padx=(8,0))
         desc=panel(row,row['bg'])
         desc.pack(side='left',fill='x',expand=True)
         label(desc,title,15,ink,True).pack(fill='x')
