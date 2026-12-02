@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 
 def post(host, key, action, fields, path=None):
     if path is None:
@@ -22,15 +23,42 @@ def post(host, key, action, fields, path=None):
         payload+=f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="input{path.suffix.lower()}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode()
         payload+=path.read_bytes()+f'\r\n--{boundary}--\r\n'.encode()
         content_type=f'multipart/form-data; boundary={boundary}'
-    request=Request(f'https://{host}/task/openapi/{action}',payload,
+    route=action if action.startswith('/') else f'/task/openapi/{action}'
+    stage={'/api/openapi/getJsonApiFormat':'核对云端工作流','upload':'上传参考图','create':'提交生成','outputs':'查询任务'}[action]
+    request=Request(f'https://{host}{route}',payload,
                     {'Authorization':f'Bearer {key}','Content-Type':content_type})
-    with urlopen(request,timeout=90) as response:
-        return json.load(response)
+    try:
+        with urlopen(request,timeout=90) as response:
+            return json.load(response)
+    except HTTPError as error:
+        tip='请核对 API Key 和工作流所属账号。' if error.code in (401,403) else '请检查平台服务和配置的域名。'
+        raise ValueError(f'{stage}失败，{host} 返回 HTTP {error.code}。{tip}') from None
+    except (URLError,TimeoutError) as error:
+        reason=getattr(error,'reason',error)
+        raise ValueError(f'{stage}时无法连接 {host}（{type(reason).__name__}）。') from None
+    except (json.JSONDecodeError,UnicodeError):
+        raise ValueError(f'{stage}失败，{host} 未返回有效的 API 响应。') from None
 
 def okay(response):
     if response['code']!=0:
-        raise ValueError(f'RunningHub 返回错误码 {response["code"]}。请在 RunningHub 查看详情。')
+        hints={380:'请用保存后的云端工作流 ID，并核对 API Key 是否能访问。',802:'请核对 API Key 是否有效。',
+               803:'请重新核对云端工作流的节点映射。',810:'请确认云端工作流已保存，并按平台要求完成首次运行。'}
+        raise ValueError(f'RunningHub 返回错误码 {response["code"]}。{hints.get(response["code"],"请在 RunningHub 查看详情。")}')
     return response['data']
+
+def check_workflow(config,host,key,nodes):
+    try:
+        data=okay(post(host,key,'/api/openapi/getJsonApiFormat',
+                       {'apiKey':key,'workflowId':config['workflowId']}))
+        graph=json.loads(data['prompt']) if isinstance(data['prompt'],str) else data['prompt']
+    except (ValueError,KeyError,TypeError) as error:
+        message=str(error) if type(error) is ValueError else '返回的 API 工作流格式不可读。'
+        raise ValueError('云端绑定检查未通过。'+message) from None
+    for node,field,_,_ in nodes:
+        if field not in graph.get(node,{}).get('inputs',{}):
+            raise ValueError(f'云端工作流缺少 {node}:{field}。请保存正确版本，再导入对应 JSON。')
+    if str(config['outputNode']) not in graph:
+        raise ValueError(f'云端工作流缺少输出节点 {config["outputNode"]}。')
 
 def submit(batch, config, host, key, record):
     nodes=[]
@@ -52,17 +80,26 @@ def submit(batch, config, host, key, record):
         nodes.append((str(node_id),field,kind,value))
     if not any(kind=='file' for _,_,kind,_ in nodes):
         raise ValueError('请绑定至少一份参考文件对应的加载节点。')
+    check_workflow(config,host,key,nodes)
     bindings=[]
     for node,field,kind,value in nodes:
         if kind=='file':
-            value=okay(post(host,key,'upload',{'apiKey':key,'fileType':'input'},value))['fileName']
+            try:
+                value=okay(post(host,key,'upload',{'apiKey':key,'fileType':'input'},value))['fileName']
+            except ValueError as error:
+                raise ValueError(f'参考图节点 {node} 上传失败。{error}') from None
         bindings.append({'nodeId':node,'fieldName':field,'fieldValue':value})
     with record.open('x',encoding='utf-8') as f:
         json.dump({'状态':'已发起提交，待获取 ID','workflowId':config['workflowId'],'host':host},f,ensure_ascii=False)
     request={'apiKey':key,'workflowId':config['workflowId'],'nodeInfoList':bindings}
     if config.get('instanceType'):
         request['instanceType']=config['instanceType']
-    result=okay(post(host,key,'create',request))
+    response=post(host,key,'create',request)
+    if response.get('code')!=0 and not (response.get('data') or {}).get('taskId'):
+        # A response with an explicit rejection can be corrected and retried.
+        if response.get('code') in (301,380,412,416,421,433,435,436,801,802,803,810,811,812,814):
+            record.unlink()
+    result=okay(response)
     task_id=str(result['taskId'])
     save_task(record,host,task_id,str(config['outputNode']))
     return task_id
@@ -119,6 +156,8 @@ def main():
     config=json.loads(args.config.read_text('utf-8-sig')) if args.config else {}
     if args.mode=='resume' and not args.task_id:
         saved=json.loads(record.read_text('utf-8'))
+        if not saved.get('taskId'):
+            raise ValueError('提交结果未知。请先在 RunningHub 任务列表核对，避免重复提交。')
         config={'host':saved['host'],'outputNode':saved.get('outputNode','')}
         task_id=saved.get('taskId','')
     else:

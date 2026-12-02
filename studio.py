@@ -352,7 +352,7 @@ def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,
     return folder
 
 
-def watch_reference_folder(folder,product,platform,views,seconds,stop,log,cloud=None):
+def watch_reference_folder(folder,product,platform,views,seconds,stop,log,cloud=None,downloads=False):
     """Wait for each file to settle, then build one reference package per unique video."""
     group=scope(product,platform)
     group.mkdir(parents=True,exist_ok=True)
@@ -367,6 +367,15 @@ def watch_reference_folder(folder,product,platform,views,seconds,stop,log,cloud=
     submissions=0
     next_query=0
     pending={}
+    if cloud:
+        for record in group.glob('*/RunningHub任务.json'):
+            batch=record.parent
+            if not any((batch/CLIP).glob('RunningHub_*.mp4')):
+                try:
+                    if read(record).get('taskId'):
+                        pending[batch]=cloud[1]
+                except (OSError,ValueError):
+                    continue
     def cloud_request(mode,batch,key,config=None):
         args=[sys.executable,'-EsB','-X','utf8',str(HOME/'runninghub.py'),mode,str(batch),'--wait','0']
         if config:
@@ -386,7 +395,8 @@ def watch_reference_folder(folder,product,platform,views,seconds,stop,log,cloud=
                 elif result.returncode and 'RunningHub 返回错误码' in result.stderr:
                     pending.pop(batch)
                     log('云端任务未完成：'+result.stderr.strip())
-        for source in sorted(folder.iterdir()):
+        candidates=folder.glob(f'*/{REF}/*') if downloads else folder.iterdir()
+        for source in sorted(candidates):
             if stop.is_set():
                 break
             if not source.is_file() or source.suffix.lower() not in ('.mp4','.mov','.mkv','.webm'):
@@ -402,7 +412,12 @@ def watch_reference_folder(folder,product,platform,views,seconds,stop,log,cloud=
                     continue
                 attempted.add(checksum)
                 log('处理 '+source.name)
-                batch=run(product,platform,f'批量目录 · {source.name}',source,views,[],seconds=seconds,log=log)
+                metadata=source.parent/'来源.json'
+                if downloads and not metadata.is_file():
+                    attempted.discard(checksum)
+                    continue
+                origin=read(metadata).get('来源',source.name) if downloads else source.name
+                batch=run(product,platform,f'自动队列 · {origin}',source,views,[],seconds=seconds,log=log)
                 record=batch/'记录.json'
                 info=read(record)
                 info['批量来源SHA256']=checksum
@@ -411,6 +426,14 @@ def watch_reference_folder(folder,product,platform,views,seconds,stop,log,cloud=
                 if cloud and submissions<cloud[2]:
                     config,key,limit=cloud
                     local=batch/'runninghub.local.json'
+                    pack=batch/PACK
+                    original=(pack/'初版.txt').read_text('utf8')
+                    # Translate segmented still-image references to the uploaded contact sheet.
+                    import re
+                    text='\n'.join(line for line in original.splitlines() if not line.startswith('<Picture '))
+                    text=re.sub(r'<Picture (?:[2-9]|[1-9][0-9]+)>','<Picture 2>',text)
+                    text=text.replace('summary:', '<Picture 2> is a chronological 12-frame storyboard. Read left to right, top to bottom. Use its framing and lighting only. Render full-screen shots without panels, watermarks, text, or competing products.\n\nsummary:',1)
+                    write(pack/'自动提交提示词.txt',text)
                     save(local,config)
                     submissions+=1
                     result=cloud_request('submit',batch,key,local)
@@ -744,9 +767,16 @@ def gui():
         if not product or not platform or len(paths[1]) not in (1,3) or not allowed.get():
             mb.showerror('批量监听','请填写产品、平台，选择三视图并确认素材授权。',parent=win)
             return
-        folder=fd.askdirectory(title='选择视频投放目录',parent=win)
-        if not folder:
+        use_downloads=mb.askyesnocancel('视频来源','监听工作站的「链接下载」目录？\n选「否」可监听你自己的文件夹。',parent=win)
+        if use_downloads is None:
             return
+        if use_downloads:
+            folder=ROOT/'链接下载'
+            folder.mkdir(parents=True,exist_ok=True)
+        else:
+            folder=fd.askdirectory(title='选择视频投放目录',parent=win)
+            if not folder:
+                return
         try:
             seconds=int(params[0].get())
             if not 15<=seconds<=30:
@@ -775,7 +805,7 @@ def gui():
                 config=dict(original)
                 config['inputs']=[dict(images[0],file=f'{PACK}/Picture_001.png'),
                                   dict(images[1],file=f'{PACK}/对标12宫格.jpg'),
-                                  dict(texts[0],textFile=f'{PACK}/初版.txt')]
+                                  dict(texts[0],textFile=f'{PACK}/自动提交提示词.txt')]
             except (ValueError,KeyError,TypeError,OSError) as error:
                 mb.showerror('批量监听',str(error),parent=win)
                 return
@@ -800,7 +830,7 @@ def gui():
                 status.config(text='批量监听已停止。')
         def work():
             try:
-                watch_reference_folder(Path(folder),product,platform,views,seconds,event,log,cloud)
+                watch_reference_folder(Path(folder),product,platform,views,seconds,event,log,cloud,downloads=use_downloads)
             except OSError as error:
                 win.after(0,mb.showerror,'批量监听',str(error))
             finally:
