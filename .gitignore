@@ -5,3 +5,4 @@ __pycache__/
 .env.*
 批次/
 work/
+runninghub.local.json

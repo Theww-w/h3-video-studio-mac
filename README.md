@@ -31,3 +31,5 @@
 技术信息和许可证见随包的“工作站说明.md”和 DINO-LICENSE。
 
 当前版本支持输出 12 宫格及时间映射。勾选“拼接 2–3 分钟长片”后，按评分选入足量合格素材。RunningHub 工作流待绑定。
+
+[RunningHub 单次 API 试跑说明](RunningHub.md)
