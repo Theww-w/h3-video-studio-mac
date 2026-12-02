@@ -1,0 +1,561 @@
+import os, sys, json, math, hashlib, shutil, subprocess, threading, webbrowser, html
+from pathlib import Path
+from datetime import datetime
+import numpy as np
+import cv2
+import onnxruntime as ort
+from PIL import Image, ImageOps
+
+HOME = Path(__file__).resolve().parent
+ROOT = HOME/'批次'
+REF, PRODUCT, CLIP, MIX, PACK = '01_对标视频','02_产品三视图','03_H3生成视频','04_混剪成片','H3参考包'
+RULE = {
+    '产品匹配偏低': 'Keep the same product visible. Match the reference silhouette, finish and component positions throughout the movement.',
+    '对标画面差异大': 'Follow the composition anchor for subject size and placement. Keep the background simple.',
+    '疑似黑白空帧': 'Keep the subject lit and visible across the cut without fading to black or white.',
+    '缺少音轨': 'Carry continuous room tone across the shots and synchronize contact sounds with visible movement.'
+}
+def write(p,s):
+    p.write_text(s,encoding='utf-8')
+def save(p,obj):
+    write(p,json.dumps(obj,ensure_ascii=False,indent=2))
+def read(p):
+    return json.loads(p.read_text(encoding='utf-8'))
+def digest(p):
+    with p.open('rb') as f:
+        return hashlib.file_digest(f,'sha256').hexdigest()
+def command(name,*args):
+    exe=HOME/'runtime'/(name+'.exe')
+    r=subprocess.run([str(exe) if os.name=='nt' and exe.exists() else name,'-v','error',*map(str,args)],capture_output=True)
+    if r.returncode: raise RuntimeError(r.stderr.decode('utf-8','replace')[-900:])
+    return r.stdout
+def ff(*args): return command('ffmpeg','-nostdin','-xerror',*args)
+def probe(path):
+    data=json.loads(command('ffprobe','-show_streams','-show_format','-of','json',path))
+    v=next((s for s in data['streams'] if s['codec_type']=='video'),None)
+    if not v: raise ValueError('缺少视频流 '+path.name)
+    a=next((s for s in data['streams'] if s['codec_type']=='audio'),None)
+    length=float(v.get('duration',data['format']['duration']))
+    return length, a
+def frame(path,t,target):
+    ff('-ss',str(t),'-i',path,'-frames:v','1','-vf',"scale='min(1280,iw)':-2",'-q:v','2',target)
+    if not target.exists(): raise ValueError('取帧失败 '+path.name)
+def scan(path,duration):
+    frames=np.frombuffer(ff('-i',path,'-an','-vf','fps=4,scale=160:160','-pix_fmt','rgb24','-f','rawvideo','-'),np.uint8).reshape(-1,160,160,3)
+    if not len(frames): raise ValueError('视频过短')
+    cuts=[0.]
+    for i in range(1,len(frames)):
+        if i/4-cuts[-1]>=0.5 and duration-i/4>=0.35 and cv2.absdiff(frames[i],frames[i-1]).mean()>28:
+            cuts.append(i/4)
+    return frames,list(zip(cuts,cuts[1:]+[duration]))
+class Vision:
+    def __init__(self):
+        opt=ort.SessionOptions()
+        opt.intra_op_num_threads=4
+        self.net=ort.InferenceSession(str(HOME/'dino.onnx'),opt,providers=['CPUExecutionProvider'])
+    def encode(self,img):
+        x=cv2.resize(np.asarray(img),(224,224))/255
+        x=((x-[.485,.456,.406])/[.229,.224,.225]).transpose(2,0,1).astype('float32')
+        vec=self.net.run(None,{'pixel_values':x[None]})[0][0,0]
+        return vec/np.linalg.norm(vec)
+def stamp(t):
+    return f'{int(t)//60:02}:{t%60:06.3f}'
+def prompt(n,shots,seconds,rules,fix):
+    views=', '.join(f'<Picture {i+1}>' for i in range(n))
+    defs=[f'<Subject 1> is the single product shown from multiple angles in {views}. Preserve its silhouette, colour, material and visible fittings.']
+    retain=['<Subject 1> (all shots): fully_preserved - use the product views as the only source of identity.']
+    lines=[]
+    for i,(a,b,_) in enumerate(shots,1):
+        pic=f'<Picture {n+i}>'
+        defs.append(f'{pic} is the framing and lighting anchor for [Shot {i}].')
+        retain.append(f'{pic} ([Shot {i}]): partially_preserved - transfer framing and lighting only. Exclude source branding, people and captions.')
+        motion='Ease toward the product and settle on its outline.' if i==1 else 'Hold the final view steady.' if i==len(shots) else 'Slide the camera slightly to reveal surface detail.'
+        advice=' '.join(RULE[k] for k in sorted({k for start,end,k in fix if start<b and end>a}-set(rules)))
+        lines.append(f'[Shot {i}] At {stamp(a)}, {"open on" if i==1 else "cut to"} <Subject 1> in the placement and light of {pic}, on an uncluttered surface. {motion} Keep the room tone continuous until {stamp(b)}. {advice}')
+    return '\n'.join(['subject_definitions:',*defs,'','summary:',f'Create one {seconds}-second product showcase with a continuous soundtrack.','',
+        'retention_analysis:',*retain,'','detailed_description:',*(RULE[k] for k in rules),*lines,'','overall_soundscape:',
+        'Quiet indoor ambience. Subtle synchronized sounds only for visible contact. No speech.','','non_diegetic_music:','None.'])
+def join(paths,out,size):
+    w,h=(int(z//2)*2 for z in size)
+    args=[]
+    filters=[]
+    expected=0
+    for i,path in enumerate(paths):
+        length,audio=probe(path)
+        expected+=length
+        args+=['-i',path]
+        filters.append(f'[{i}:v:0]setpts=PTS-STARTPTS,fps=30,scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p[v{i}]')
+        filters.append(f'[{i}:a:0]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,apad=whole_dur={length}[a{i}]')
+    filters.append(''.join(f'[v{i}][a{i}]' for i in range(len(paths)))+f'concat=n={len(paths)}:v=1:a=1[v][a]')
+    tmp=out.with_name('校验中.mp4')
+    ff(*args,'-filter_complex',';'.join(filters),'-map','[v]','-map','[a]','-c:v','libx264','-crf','18','-preset','fast','-c:a','aac','-b:a','192k','-movflags','+faststart',tmp)
+    d,a=probe(tmp)
+    if not a or max(abs(d-expected),abs(float(a['duration'])-expected))>.12*len(paths):
+        raise ValueError('拼接时长异常，请检查音画时长差')
+    ff('-i',tmp,'-f','null','-')
+    tmp.rename(out)
+def scope(product,platform):
+    return ROOT/hashlib.sha256(json.dumps([product,platform]).encode()).hexdigest()[:12]
+def confirm(folder,keys):
+    data=read(folder/'记录.json')
+    p=folder.parent/'已确认规则.json'
+    rules=read(p) if p.exists() else {}
+    for k in keys:
+        if k in data['建议规则']:
+            rules[k]=dict(round=folder.name,text=RULE[k])
+    save(p,rules)
+def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,old='',task='',log=print,long_video=False):
+    if not all([product,platform,source,ref]) or len(views) not in (1,3):
+        raise ValueError('请填写产品、平台、来源，选 1 条对标和 1 张三视合图或 3 张单图。')
+    if not (15<=seconds<=30 and limit>0 and 0<threshold<=100):
+        raise ValueError('目标时长 15–30 秒，条数至少 1，门槛 1–100。')
+    parent=scope(product,platform)
+    folder=parent/datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    pack=folder/PACK
+    for name in [REF,PRODUCT,CLIP,MIX,PACK,'预览']:
+        (folder/name).mkdir(parents=True)
+    rulefile=parent/'已确认规则.json'
+    rules=read(rulefile) if rulefile.exists() else {}
+    info={'产品':product,'平台':platform,'来源及许可':source,'补生成额度':0,'手记任务ID':task,'本轮输入提示词':old,
+          '已应用规则':rules,'目标秒':seconds,'门槛':threshold,'选片上限':limit,'原片':{},'图片映射':[],'候选':[]}
+    def store(path,kind,i):
+        path=Path(path)
+        copy=folder/kind/(f'{i:02}'+path.suffix.lower())
+        shutil.copyfile(path,copy)
+        info['原片'][copy.relative_to(folder).as_posix()]={'文件名':path.name,'sha256':digest(copy)}
+        return copy
+    ref=store(ref,REF,1)
+    pics=[store(p,PRODUCT,i) for i,p in enumerate(views,1)]
+    movies=[store(p,CLIP,i) for i,p in enumerate(clips,1)]
+    save(folder/'记录.json',info)
+    log('分析对标切镜，准备参考图…')
+    length,_=probe(ref)
+    if not 1<=length<=300: raise ValueError('对标长度需为 1–300 秒')
+    net=Vision()
+    def label(path,origin):
+        i=len(info['图片映射'])+1
+        p=pack/f'Picture_{i:03}.png'
+        with Image.open(path) as im:
+            img=ImageOps.exif_transpose(im).convert('RGB')
+            img.save(p)
+        info['图片映射'].append([f'<Picture {i}>',p.name,origin])
+        return net.encode(img)
+    products=np.stack([label(p,'产品 '+p.name) for p in pics])
+    _,cuts=scan(ref,length)
+    shots=[]
+    for i,(a,b) in enumerate(cuts,1):
+        p=folder/'预览'/f'ref_{i}.jpg'
+        frame(ref,(a+b)/2,p)
+        v=label(p,f'对标 {a:.2f}–{b:.2f} 秒，中点帧')
+        shots.append((a/length*seconds,b/length*seconds,v))
+    save(pack/'图序.json',info['图片映射'])
+    grid_parts=cuts[:]
+    if len(grid_parts)>12:
+        indices=np.linspace(0,len(grid_parts)-1,12).round().astype(int)
+        grid_parts=[grid_parts[i] for i in indices]
+    while len(grid_parts)<12:
+        i=max(range(len(grid_parts)),key=lambda i:grid_parts[i][1]-grid_parts[i][0])
+        start,end=grid_parts[i]
+        middle=(start+end)/2
+        grid_parts[i:i+1]=[(start,middle),(middle,end)]
+    grid=Image.new('RGB',(1920,1080),'#15191e')
+    grid_times=[]
+    for i,(start,end) in enumerate(grid_parts):
+        # Use actual frames even when short segments fall between source frames.
+        at=max(0,min((start+end)/2,length-.1))
+        still=folder/'预览'/f'grid_{i+1:02}.jpg'
+        frame(ref,at,still)
+        with Image.open(still) as im:
+            tile=ImageOps.contain(im,(480,360))
+            grid.paste(tile,((i%4)*480+(480-tile.width)//2,(i//4)*360+(360-tile.height)//2))
+        grid_times.append({'格':i+1,'视频秒':round(at,3)})
+    grid.save(pack/'对标12宫格.jpg',quality=94)
+    save(pack/'12宫格时间.json',grid_times)
+    write(pack/'初版.txt',prompt(len(pics),shots,seconds,rules,[]))
+    fixes=[]
+    seen={digest(ref)}
+    for index,path in enumerate(movies,1):
+        log(f'计算候选 {index} / {len(movies)} 的分段相似度…')
+        row=dict(id=index,name=Path(clips[index-1]).name,score=None,state='待复核',segments=[])
+        info['候选'].append(row)
+        sha=digest(path)
+        if sha in seen:
+            row['state']='重复文件'
+            continue
+        seen.add(sha)
+        try:
+            d,audio=probe(path)
+            row['duration']=d
+            if not 14.95<=d<=30.05:
+                row['state']='超出 15–30 秒'
+                continue
+            frames,parts=scan(path,d)
+            row['shots']=parts
+            local=[]
+            score=0
+            for start,end in parts:
+                edges=np.linspace(start,end,math.ceil((end-start)/2.5)+1)
+                for a,b in zip(edges,edges[1:]):
+                    mid=(a+b)/2
+                    img=frames[min(len(frames)-1,int(mid*4))]
+                    name=f'预览/{index}_{len(row["segments"])}.jpg'
+                    frame(path,mid,folder/name)
+                    with Image.open(folder/name) as still:
+                        row['size']=still.size
+                        v=net.encode(still.convert('RGB'))
+                    j=next(j for j,(_,stop,_) in enumerate(shots) if mid/d*seconds<stop)
+                    sim=products@v
+                    p=max(0.,float(sim.max()))*100
+                    r=max(0.,float(v@shots[j][2]))*100
+                    issues=[]
+                    if p<threshold: issues.append('产品匹配偏低')
+                    if r<45: issues.append('对标画面差异大')
+                    if img.mean()<5 or img.mean()>250: issues.append('疑似黑白空帧')
+                    if not audio: issues.append('缺少音轨')
+                    local.extend((a/d*seconds,b/d*seconds,k) for k in issues)
+                    score+=(0.7*p+0.3*r)*(b-a)/d
+                    row['segments'].append(dict(start=round(a,3),end=round(b,3),frame=name,view=int(sim.argmax())+1,
+                        anchor=len(pics)+j+1,product=round(p,2),reference=round(r,2),issues=issues))
+            row['score']=round(score,2)
+            fixes.extend(local)
+            if not local: row['state']='合格备选'
+        except (RuntimeError,ValueError,OSError) as e:
+            row['state']='读取失败 '+str(e)
+    ranked=sorted((x for x in info['候选'] if x['state']=='合格备选'),key=lambda x:-x['score'])
+    chosen=ranked[:limit]
+    if long_video:
+        chosen=[]
+        total=0
+        for row in ranked:
+            chosen.append(row)
+            total+=row['duration']
+            if total>=120: break
+        if total<120:
+            chosen=[]
+            info['导出失败']=f'合格素材共 {total:.1f} 秒，长片至少需要 120 秒。'
+    for i,row in enumerate(chosen,1): row['state']=f'入选 {i}'
+    info['顺序']=[r['id'] for r in chosen]
+    info['建议规则']={k:RULE[k] for _,_,k in fixes if k not in rules}
+    revised=prompt(len(pics),shots,seconds,rules,fixes)
+    if old.strip():
+        write(pack/'初版.txt',old)
+        notes=[RULE[k] for k in rules if RULE[k] not in old]
+        for i,(a,b,_) in enumerate(shots,1):
+            for k in sorted({k for lo,hi,k in fixes if hi>a and lo<b}-set(rules)):
+                note=f'From {stamp(a)} to {stamp(b)}: {RULE[k]}'
+                if note not in old: notes.append(note)
+        pos=old.find('overall_soundscape')
+        if pos<0: pos=len(old)
+        revised=old[:pos]+'\n'+'\n'.join(notes)+'\n\n'+old[pos:] if notes else old
+    write(pack/'下一版.txt',revised)
+    import difflib
+    base=(pack/'初版.txt').read_text(encoding='utf-8')
+    write(pack/'改动.txt','\n'.join(difflib.unified_diff(base.splitlines(),(pack/'下一版.txt').read_text(encoding='utf-8').splitlines(),lineterm='')) or '未新增规则')
+    save(folder/'记录.json',info)
+    if chosen:
+        log('整条拼接与解码验证…')
+        try: join([movies[r['id']-1] for r in chosen],folder/MIX/'成片.mp4',chosen[0]['size'])
+        except (RuntimeError,ValueError,OSError) as e: info['导出失败']=str(e)
+    save(folder/'记录.json',info)
+    report(folder,info)
+    return folder
+
+def report(folder,data):
+    shutil.copyfile(HOME/'studio-art.png',folder/'studio-art.png')
+    esc=html.escape
+    rows=data['候选']
+    order=data['顺序']
+    parts=['''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>H3 · 镜头复核</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f5f7;color:#1d1d1f;font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+main,nav{max-width:1100px;margin:auto;padding:0 24px}main{padding-bottom:50px}
+header{background:#ffffff;margin-bottom:24px}nav,.flex,summary,.line{display:flex;align-items:center;gap:12px}
+nav{justify-content:space-between;min-height:142px}.art{width:34%;height:auto;flex:none;background:transparent;cursor:auto}
+nav b{color:#0071e3}nav i{color:#86868b}nav time{margin-left:14px;color:#626268;font-size:13px}
+nav h1{margin-top:10px}
+h1,h2,p{margin:0}h1{font-size:34px;line-height:1.18;letter-spacing:-.6px}h2{font-size:19px}
+.intro{padding:20px 0}.intro p{margin-top:5px}
+p,figcaption,.dim{color:#626268;font-size:14px}
+section,details{background:#ffffff;border:1px solid #e5e5ea;border-radius:20px;min-width:0;box-shadow:0 4px 18px #1d1d1f07}
+.grid{display:grid;grid-template-columns:32% minmax(0,1fr);gap:18px;align-items:start}
+.player{background:#ffffff;color:#1d1d1f;overflow:hidden}.player h2,.player p{padding:14px 20px}.player p{color:#626268}
+video{display:block;width:100%;height:314px;background:#030c10}
+.review,.files,.notice{padding:20px 24px}.review h2,.files h2{margin-bottom:9px}
+.files,.notice{margin:16px 0}.files .flex{flex-wrap:wrap;gap:8px;margin-bottom:12px}
+a{color:#0066cc;text-decoration:none}.files a,.pill{font-size:14px;background:#eaf3ff;color:#0066cc;border-radius:8px;padding:5px 11px}
+.files a:hover{background:#dcecff}a:focus-visible,summary:focus-visible{outline:3px solid #0071e3}
+.list{padding:12px 0;border-top:1px solid #e9e9ee;margin-top:7px}
+.line{font-weight:600;flex-wrap:wrap;gap:8px}.file{flex:1;min-width:80px}.num{color:#626268;font-size:14px}
+.score{font-size:20px;letter-spacing:-.6px}.flag{font-size:13px;border-radius:20px;padding:3px 12px;background:#eeeeef;color:#525258}
+.ok{background:#e7f6ed;color:#186749}.bad{background:#fff1e5;color:#913b0b}
+.track{display:flex;gap:3px;margin:7px 0 3px}
+.track a{background:#4a9d78;height:12px;border-radius:3px}.track .warn{background:repeating-linear-gradient(135deg,#d25c35 0 6px,#ff9e6c 6px 10px)}
+.track a:hover{outline:2px solid #1d1d1f}.ticks{display:flex;justify-content:space-between;color:#626268;font-size:12px}
+.key{color:#186749}.alert{color:#913b0b}.subtitle{margin:24px 0 12px}
+details{margin:10px 0;overflow:hidden}summary{padding:16px 22px;cursor:pointer;list-style:none}
+summary::after{content:'＋';color:#0071e3;font-size:20px}details[open] summary::after{content:'−'}summary:hover{background:#f7f7fa}
+article{margin:0 20px 16px;border:1px solid #e8e8ec;border-radius:12px;overflow:hidden;scroll-margin-top:16px}
+article:target{outline:3px solid #0071e3}
+article .line{padding:9px 14px;background:#f7f7fa}article .bad{background:#fff1e5}
+.frames{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:12px}
+figure{margin:0;text-align:center}img{display:block;width:100%;height:220px;object-fit:contain;background:#f0f0f3;border-radius:8px;cursor:zoom-in}
+figcaption{margin-top:5px}figcaption b{color:#1d1d1f}.note{padding:0 22px 18px}
+@media(max-width:720px){.grid{grid-template-columns:1fr}nav,main{padding-inline:14px}nav time{font-size:11px}nav{font-size:15px;flex-direction:column;align-items:start;gap:0}.intro{padding:18px 0 6px}.art{width:100%;max-height:136px;align-self:center}h1{font-size:24px}.review,.files{padding:16px}video{height:270px}summary{padding:13px}.frames{gap:4px;padding:6px}article{margin:0 9px 12px}img{height:145px}figcaption{font-size:12px}figcaption b{display:block}}
+</style>''']
+    date=datetime.strptime(folder.name[:15],'%Y%m%d-%H%M%S').strftime('%Y.%m.%d　%H:%M') if folder.name[:8].isdigit() else ''
+    parts.append(f'<header><nav><div class="intro"><b>H3　<i>/</i>　镜头复核</b><time>{date}</time><h1>{esc(data["产品"])}</h1><p>{esc(data["平台"])}　/　{esc(data["来源及许可"])}</p></div><img class="art" alt="" src="studio-art.png"></nav></header><main>')
+    exported=order and '导出失败' not in data
+    if exported:
+        poster=next(r for r in rows if r['id']==order[0])['segments'][0]['frame']
+        parts.append(f'<div class="grid"><section class="player"><h2>成片预览</h2><video controls preload="metadata" poster="{poster}" src="{MIX}/成片.mp4"></video><p>播放顺序　{" → ".join(f"{i:02}" for i in order)}</p></section>')
+    elif '导出失败' in data:
+        parts.append('<section class="notice bad">导出失败　'+esc(data['导出失败'])+'</section>')
+    elif rows:
+        parts.append('<section class="notice bad">本轮没有入选视频，未导出成片。</section>')
+    else:
+        parts.append('<section class="notice ok">参考包已就绪，本轮未导入候选视频。</section>')
+    def headline(row):
+        state=row['state'].split(' ',1)[0] if row['state'].startswith('读取失败') else row['state']
+        tone='ok' if state.startswith('入选') else '' if state=='合格备选' else 'bad'
+        score='—' if row['score'] is None else f'{row["score"]:.2f}'
+        return f'<span class="num">{row["id"]:02}</span><span class="file">{esc(row["name"])}</span><b class="score">{score}</b><span class="flag {tone}">{esc(state)}</span>'
+    if rows:
+        parts.append(f'<section class="review"><h2>候选评分　<span class="pill">{len(order)} / {len(rows)} 条入选</span></h2><p><span class="key">■ 抽样通过</span>　<span class="alert">▨ 待复核</span>　点击色块查看该段对比图</p>')
+    for row in rows:
+        parts.append('<div class="list"><div class="line">'+headline(row)+'</div><div class="track">')
+        for j,seg in enumerate(row['segments']):
+            tip=f'{seg["start"]:g}–{seg["end"]:g} 秒　{"、".join(seg["issues"]) or "抽样通过"}'
+            parts.append(f'<a href="#s{row["id"]}-{j}" title="{tip}" aria-label="{tip}" class="{"warn" if seg["issues"] else ""}" style="flex:{seg["end"]-seg["start"]}" onclick="document.getElementById(this.hash.slice(1)).parentElement.open=true"></a>')
+        parts.append('</div>')
+        if row['segments']:
+            bad=[s for s in row['segments'] if s['issues']]
+            info=f'{len(bad)} 段待复核' if bad else '抽样通过'
+            parts.append(f'<div class="ticks"><span>0 秒</span><b class="{"alert" if bad else "key"}">{info}</b><span>{row["segments"][-1]["end"]:g} 秒</span></div>')
+        parts.append('</div>')
+    if rows:parts.append('</section>')
+    if exported:parts.append('</div>')
+    grid_links=(f'<a href="{PACK}/对标12宫格.jpg">对标 12 宫格</a><a href="{PACK}/12宫格时间.json">宫格时间</a>'
+                if (folder/PACK/'对标12宫格.jpg').is_file() else '')
+    parts.append(f'<section class="files"><h2>H3 参考包</h2><div class="flex"><a href="{PACK}/初版.txt">初版提示词</a><a href="{PACK}/下一版.txt">下一版提示词</a><a href="{PACK}/改动.txt">查看改动</a><a href="{PACK}/图序.json">图片顺序</a>{grid_links}<a href="记录.json">完整记录</a></div><p>已沿用　{"、".join(data["已应用规则"]) or "无"}<br>待确认　{"、".join(data["建议规则"]) or "无"}</p></section>')
+    if rows:
+        parts.append(f'<h2 class="subtitle">逐段核对</h2><p>DINOv2 相似度按时长加权，产品占 70%，对标占 30%。任一抽样低于产品 {data["门槛"]} 分或对标 45 分、疑似空帧或缺音轨，整条待复核。各段只看中点，背景、遮挡和角度会影响分数。分数不代表准确率。点击图片可放大。</p>')
+    for row in rows:
+        parts.append('<details><summary class="line">'+headline(row)+'</summary>')
+        if row['score'] is None:parts.append('<p class="note">'+esc(row['state'])+'</p>')
+        for j,seg in enumerate(row['segments']):
+            issue='、'.join(seg['issues'])
+            parts.append(f'<article id="s{row["id"]}-{j}"><div class="line {"bad" if issue else ""}">{seg["start"]:.2f} – {seg["end"]:.2f} 秒　{issue or "抽样通过"}</div><div class="frames">')
+            for path,title in [(seg['frame'],'候选中点'),(f'{PACK}/Picture_{seg["view"]:03}.png',f'最相近的产品图 <b>{seg["product"]:.2f}</b>'),(f'{PACK}/Picture_{seg["anchor"]:03}.png',f'对标镜头 <b>{seg["reference"]:.2f}</b>')]:
+                parts.append(f'<figure><a href="{path}"><img alt="{title.split()[0]}" loading="lazy" src="{path}"></a><figcaption>{title}</figcaption></figure>')
+            parts.append('</div></article>')
+        parts.append('</details>')
+    write(folder/'报告.html',''.join(parts)+'</main></html>')
+
+def demo():
+    d=HOME/'demo'
+    return ['双铃闹钟（测试）','离线演示','本项目自制图形与测试音',d/'ref.mp4',sorted(d.glob('*.png')), [d/(k+'.mp4') for k in 'ABC']]
+
+def gui():
+    import tkinter as tk
+    from tkinter import ttk, filedialog as fd, messagebox as mb
+    win=tk.Tk()
+    win.title('H3  ·  本地视频工作站')
+    ink,muted,cyan,pale,base,line='#1d1d1f','#626268','#0071e3','#eaf3ff','#f5f5f7','#d2d2d7'
+    win.configure(bg=base)
+    style=ttk.Style(win)
+    style.theme_use('clam')
+    def font(size,b=False): return ('PingFang SC',-size,'bold' if b else 'normal')
+    from PIL import ImageDraw, ImageTk
+    button_images=[]
+    def button_background(color):
+        image=Image.new('RGBA',(23,23))
+        ImageDraw.Draw(image).rounded_rectangle((0,0,22,22),radius=9,fill=color)
+        photo=ImageTk.PhotoImage(image)
+        button_images.append(photo)
+        return photo
+    for key,bg,fg,hover in [('Go',cyan,'white','#0064cc'),('Soft',pale,cyan,'#dcecff'),('Plain',base,muted,'#e9e9ee'),('Dark','#f1f1f4',ink,'#e5e5ea')]:
+        s=key+'.TButton'
+        border=key+'.surface'
+        style.element_create(border,'image',button_background(bg),
+                             ('disabled',button_background(line)),
+                             ('active',button_background(hover)),border=10,padding=0,sticky='nsew')
+        style.layout(s,[(border,{'sticky':'nsew','children':[
+            ('Button.focus',{'sticky':'nsew','children':[
+                ('Button.padding',{'sticky':'nsew','children':[('Button.label',{'sticky':'nsew'})]})]})]})])
+        style.configure(s,background='white' if key=='Dark' else base,foreground=fg,font=font(14,True),padding=(13,5 if key=='Dark' else 8),borderwidth=0,focuscolor=fg)
+        style.map(s,foreground=[('disabled',muted)])
+    style.configure('TEntry',padding=6,fieldbackground=base,insertcolor=ink,selectbackground='#0066cc',selectforeground='white',foreground=ink,bordercolor=line,lightcolor=base,darkcolor=base)
+    style.map('TEntry',bordercolor=[('focus',cyan)])
+    style.configure('TCheckbutton',background=base,foreground=ink,indicatorbackground=cyan,indicatorforeground=base,font=font(14))
+    style.map('TCheckbutton',background=[('active',base)])
+    def panel(parent,bg='#ffffff',**kw):return tk.Frame(parent,bg=bg,**kw)
+    def rounded_panel(parent,radius=16,fill='white',**padding):
+        shell=panel(parent,parent['bg'])
+        surface=tk.Canvas(shell,highlightthickness=0,bg=shell['bg'])
+        surface.place(relwidth=1,relheight=1)
+        content=panel(shell,fill,**padding)
+        content.pack(fill='both',expand=True,padx=radius//3,pady=radius//3)
+        def draw(event):
+            w,h=event.width,event.height
+            r=min(radius,w/2,h/2)
+            surface.delete('shape')
+            surface.create_polygon(0,r,0,0,r,0,w-r,0,w,0,w,r,w,h-r,w,h,w-r,h,r,h,0,h,0,h-r,
+                                   smooth=True,splinesteps=20,fill=fill,tags='shape')
+        surface.bind('<Configure>',draw)
+        return shell,content
+    def label(parent,text,size=14,color=ink,bold=False):
+        return tk.Label(parent,text=text,font=font(size,bold),bg=parent['bg'],fg=color,anchor='w',padx=0,pady=0)
+    actions=[]
+    def button(parent,text,fn,kind='Soft',width=0):
+        b=ttk.Button(parent,text=text,command=fn,style=kind+'.TButton',cursor='hand2',width=width)
+        actions.append(b)
+        return b
+    head=panel(win,'#ffffff',padx=24,pady=12)
+    head.pack(fill='x')
+    with Image.open(HOME/'studio-art.png') as art:
+        thumbnail=art.resize((312,104),Image.Resampling.LANCZOS).convert('RGBA')
+    mask=Image.new('L',thumbnail.size)
+    ImageDraw.Draw(mask).rounded_rectangle((0,0,311,103),radius=14,fill=255)
+    thumbnail.putalpha(mask)
+    photo=ImageTk.PhotoImage(thumbnail)
+    tk.Label(head,image=photo,bg=head['bg'],borderwidth=0).pack(side='right')
+    brand=panel(head,head['bg'])
+    brand.pack(side='left')
+    title=panel(brand,head['bg'])
+    title.pack(anchor='w')
+    label(title,'H3',30,ink,True).pack(side='left')
+    label(title,' / ',22,'#86868b').pack(side='left',padx=4)
+    label(title,'视频工作站',26,ink,True).pack(side='left')
+    label(brand,'●  离线运行     ·     手动导入     ·     补生成 0 次',13,muted).pack(anchor='w',pady=(4,10))
+    tools=panel(brand,head['bg'])
+    tools.pack(anchor='w')
+    box=panel(win,base,padx=22,pady=14)
+    box.pack(fill='both',expand=True)
+    for i,w in enumerate([4,5]):box.columnconfigure(i,weight=w,uniform='columns')
+    box.rowconfigure(0,weight=1)
+    def card(i,title):
+        shell,c=rounded_panel(box,padx=15,pady=11)
+        shell.grid(row=0,column=i,sticky='nsew',padx=(0,7) if i==0 else (7,0))
+        c.columnconfigure(0,weight=1)
+        titlebar=panel(c)
+        titlebar.grid(row=0,sticky='ew',pady=(0,5))
+        label(titlebar,title,19,ink,True).pack(side='left')
+        for j in range(1,5):c.rowconfigure(j,weight=1,uniform='rows')
+        return c
+    left=card(0,'批次信息')
+    right=card(1,'导入素材')
+    fields=[]
+    for i,t in enumerate(['产品名称或型号','目标平台','对标链接或作者及授权依据','任务 ID   ·   选填，仅存档'],1):
+        row=panel(left)
+        row.grid(row=i,sticky='ew',pady=3)
+        label(row,t,13,muted).pack(fill='x',pady=(0,4))
+        v=tk.StringVar()
+        fields.append(v)
+        ttk.Entry(row,textvariable=v,width=24,font=font(14)).pack(fill='x')
+    paths=[[] for _ in range(4)]
+    names=[]
+    def setfiles(i,files):
+        paths[i]=list(map(Path,files))
+        s=paths[i][0].name
+        if len(s)>14:s=s[:9]+'…'+s[-4:]
+        names[i].config(text=(f'{len(files)} 个 · ' if len(files)>1 else '')+s,fg=cyan)
+
+    def pick(i):
+        types=['*.mp4 *.mov *.mkv *.webm','*.png *.jpg *.jpeg *.webp','*.mp4 *.mov *.mkv *.webm','*.txt']
+        files=fd.askopenfilenames(filetypes=[('素材',types[i])])
+        if files:
+            if i in (0,3) and len(files)!=1: return mb.showerror('文件数量','此项只选一个文件。')
+            setfiles(i,files)
+    for i,(title,hint) in enumerate([('对标视频','1 条视频  ·  1–300 秒'),('产品三视图','1 张合图或 3 张单图'),('H3 候选视频','可多选  ·  每条 15–30 秒'),('原始提示词','选填  ·  UTF-8 文本文件')]):
+        shell,row=rounded_panel(right,11,'#f5f5f7',padx=9)
+        shell.grid(row=i+1,sticky='nsew',pady=3)
+        button(row,'选择文件',lambda i=i:pick(i)).pack(side='right',padx=(10,0))
+        desc=panel(row,row['bg'])
+        desc.pack(side='left',fill='x',expand=True)
+        label(desc,title,15,ink,True).pack(fill='x')
+        name=label(desc,hint,13,muted)
+        name.configure(width=1)
+        name.pack(fill='x',pady=(3,0))
+        names.append(name)
+    shell,strip=rounded_panel(box,padx=15,pady=7)
+    shell.grid(row=1,columnspan=2,sticky='ew',pady=(14,12))
+    label(strip,'输出设置',17,ink,True).pack(side='left')
+    params=[]
+    for t,val,unit in [('单条目标',15,'秒'),('最多拼接',2,'条'),('产品门槛',50,'分')]:
+        group=panel(strip)
+        group.pack(side='left',expand=True)
+        label(group,t,14,muted).pack(side='left')
+        v=tk.StringVar(value=str(val))
+        params.append(v)
+        ttk.Entry(group,textvariable=v,width=4,justify='center',font=font(15,True)).pack(side='left',padx=7)
+        label(group,unit,13,muted).pack(side='left')
+    allowed=tk.BooleanVar()
+    long_video=tk.BooleanVar()
+    ttk.Checkbutton(box,text=' 我确认所选素材均获准在此电脑使用',variable=allowed).grid(row=2,columnspan=2,sticky='w')
+    ttk.Checkbutton(box,text='拼接 2–3 分钟长片',variable=long_video).grid(row=2,column=1,sticky='e')
+    bar=panel(box,base)
+    bar.grid(row=3,columnspan=2,sticky='ew',pady=(10,0))
+    status=label(bar,'初次使用？可先运行自制样片。',13,muted)
+    status.pack(side='left')
+
+    last=None
+    def finish(folder,error):
+        nonlocal last
+        for b in actions: b.configure(state='normal')
+        if error:
+            status.config(text='本轮未完成。已复制的素材保留在批次目录。')
+            mb.showerror('未完成',error)
+            return
+        last=folder
+        status.config(text='已生成报告　'+folder.name)
+        webbrowser.open((folder/'报告.html').as_uri())
+    def start(mode):
+        make_long=mode=='mix' and long_video.get()
+        try:
+            if mode=='demo': args=demo()
+            else:
+                if not allowed.get(): raise ValueError('请先确认素材使用权限。')
+                if not paths[0] or (mode=='mix' and not paths[2]): raise ValueError('请选择对标和所需候选。')
+                p,t,s,task=[v.get().strip() for v in fields]
+                old=paths[3][0].read_text('utf-8-sig') if paths[3] else ''
+                args=[p,t,s,paths[0][0],paths[1],paths[2] if mode=='mix' else [],*(int(v.get()) for v in params),old,task]
+        except Exception as e: return mb.showerror('检查输入',str(e))
+        for b in actions: b.configure(state='disabled')
+        status.config(text='正在保留输入文件…')
+        def work():
+            try:
+                result=run(*args,log=lambda s:win.after(0,lambda:status.config(text=s)),long_video=make_long)
+                win.after(0,finish,result,None)
+            except Exception as e: win.after(0,finish,None,str(e))
+        threading.Thread(target=work).start()
+    def reuse():
+        f=fd.askopenfilename(title='选择已验证的建议所在轮次',initialdir=last or ROOT,filetypes=[('记录','记录.json')])
+        if not f:return
+        folder=Path(f).parent
+        data=read(Path(f))
+        if not data.get('建议规则'): return mb.showinfo('规则','这轮没有新增建议。')
+        for k,s in data['建议规则'].items():
+            if mb.askyesno('仅保留复测有效的建议',f'{data["产品"]} / {data["平台"]}\n{k}\n{s}\n\n复测已确认有效，后续同产品同平台沿用？',default='no'):
+                confirm(folder,[k])
+    ROOT.mkdir(exist_ok=True)
+    def open_history():
+        if sys.platform=='darwin':
+            subprocess.run(['/usr/bin/open',str(ROOT)],check=True)
+        else:
+            os.startfile(ROOT)
+    button(tools,'历史批次',open_history,'Dark').pack(side='left')
+    button(tools,'确认规则',reuse,'Dark').pack(side='left',padx=8)
+    button(bar,'评分并拼接',lambda:start('mix'),'Go',12).pack(side='right')
+    button(bar,'只做参考包',lambda:start('pack'),'Soft',11).pack(side='right',padx=10)
+    button(bar,'运行样片',lambda:start('demo'),'Plain').pack(side='right')
+    win.update_idletasks()
+    win.minsize(804,win.winfo_reqheight())
+    win.geometry(f'940x{max(win.winfo_reqheight(),676)}')
+
+    if '--ui-test' in sys.argv: win.after(350,win.destroy)
+    win.mainloop()
+if __name__=='__main__':
+    if '--demo' in sys.argv: print(run(*demo()))
+    else: gui()
+
