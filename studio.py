@@ -94,6 +94,7 @@ def join(paths,out,size):
         raise ValueError('拼接时长异常，请检查音画时长差')
     ff('-i',tmp,'-f','null','-')
     tmp.rename(out)
+    return d
 def scope(product,platform):
     return ROOT/hashlib.sha256(json.dumps([product,platform]).encode()).hexdigest()[:12]
 def confirm(folder,keys):
@@ -149,6 +150,7 @@ def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,
         v=label(p,f'对标 {a:.2f}–{b:.2f} 秒，中点帧')
         shots.append((a/length*seconds,b/length*seconds,v))
     save(pack/'图序.json',info['图片映射'])
+    log('正在制作对标 12 宫格…')
     grid_parts=cuts[:]
     if len(grid_parts)>12:
         indices=np.linspace(0,len(grid_parts)-1,12).round().astype(int)
@@ -232,7 +234,8 @@ def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,
             if total>=120: break
         if total<120:
             chosen=[]
-            info['导出失败']=f'合格素材共 {total:.1f} 秒，长片至少需要 120 秒。'
+            info['长片待补秒数']=round(120-total,2)
+            info['合格素材秒数']=round(total,2)
     for i,row in enumerate(chosen,1): row['state']=f'入选 {i}'
     info['顺序']=[r['id'] for r in chosen]
     info['建议规则']={k:RULE[k] for _,_,k in fixes if k not in rules}
@@ -254,7 +257,8 @@ def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,
     save(folder/'记录.json',info)
     if chosen:
         log('整条拼接与解码验证…')
-        try: join([movies[r['id']-1] for r in chosen],folder/MIX/'成片.mp4',chosen[0]['size'])
+        try:
+            info['成片秒数']=round(join([movies[r['id']-1] for r in chosen],folder/MIX/'成片.mp4',chosen[0]['size']),2)
         except (RuntimeError,ValueError,OSError) as e: info['导出失败']=str(e)
     save(folder/'记录.json',info)
     report(folder,info)
@@ -307,8 +311,12 @@ figcaption{margin-top:5px}figcaption b{color:#1d1d1f}.note{padding:0 22px 18px}
     parts.append(f'<header><nav><div class="intro"><b>H3　<i>/</i>　镜头复核</b><time>{date}</time><h1>{esc(data["产品"])}</h1><p>{esc(data["平台"])}　/　{esc(data["来源及许可"])}</p></div><img class="art" alt="" src="studio-art.png"></nav></header><main>')
     exported=order and '导出失败' not in data
     if exported:
+        duration=data.get('成片秒数')
+        duration_label=f' · {duration:g} 秒' if duration is not None else ''
         poster=next(r for r in rows if r['id']==order[0])['segments'][0]['frame']
-        parts.append(f'<div class="grid"><section class="player"><h2>成片预览</h2><video controls preload="metadata" poster="{poster}" src="{MIX}/成片.mp4"></video><p>播放顺序　{" → ".join(f"{i:02}" for i in order)}</p></section>')
+        parts.append(f'<div class="grid"><section class="player"><h2>成片预览{duration_label}</h2><video controls preload="metadata" poster="{poster}" src="{MIX}/成片.mp4"></video><p>播放顺序　{" → ".join(f"{i:02}" for i in order)}</p></section>')
+    elif '长片待补秒数' in data:
+        parts.append(f'<section class="notice bad">合格素材共 {data["合格素材秒数"]:g} 秒。再导入至少 {data["长片待补秒数"]:g} 秒合格素材，即可达到长片的 120 秒起点。</section>')
     elif '导出失败' in data:
         parts.append('<section class="notice bad">导出失败　'+esc(data['导出失败'])+'</section>')
     elif rows:
@@ -558,4 +566,3 @@ def gui():
 if __name__=='__main__':
     if '--demo' in sys.argv: print(run(*demo()))
     else: gui()
-
