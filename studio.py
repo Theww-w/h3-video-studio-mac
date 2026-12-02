@@ -569,6 +569,102 @@ def gui():
                 win.after(0,finish,result,None)
             except Exception as e: win.after(0,finish,None,str(e))
         threading.Thread(target=work).start()
+
+    def runninghub_dialog():
+        batch_name=fd.askdirectory(title='选择要提交或续查的工作站批次',initialdir=last or ROOT,parent=win)
+        if not batch_name:
+            return
+        batch=Path(batch_name)
+        if not (batch/'记录.json').is_file():
+            mb.showerror('RunningHub','请选择包含「记录.json」的批次目录。',parent=win)
+            return
+        record=batch/'RunningHub任务.json'
+        mode='resume' if record.exists() else 'submit'
+        form=tk.Toplevel(win)
+        form.title('RunningHub · '+('续查任务' if mode=='resume' else '提交一条'))
+        form.transient(win)
+        form.grab_set()
+        panel=ttk.Frame(form,padding=18)
+        panel.pack(fill='both',expand=True)
+        panel.columnconfigure(1,weight=1)
+        fields={}
+        def field(title,value='',secret=False):
+            row=len(fields)
+            ttk.Label(panel,text=title).grid(row=row,column=0,sticky='w',padx=(0,12),pady=4)
+            var=tk.StringVar(value=value)
+            ttk.Entry(panel,textvariable=var,width=42,show='*' if secret else '').grid(row=row,column=1,sticky='ew')
+            fields[title]=var
+        local=batch/'runninghub.local.json'
+        config=read(local) if local.is_file() else {}
+        if mode=='submit':
+            field('工作流链接或数字 ID',config.get('workflowId',''))
+            field('产品图节点 ID:字段', '输入节点ID:image')
+            field('12 宫格节点 ID:字段','输入节点ID:image')
+            field('提示词节点 ID:字段','输入节点ID:prompt')
+            field('MP4 输出节点 ID',config.get('outputNode',''))
+            field('实例规格',config.get('instanceType','default'))
+        existing_key=os.environ.get('RUNNINGHUB_API_KEY','')
+        field('API 密钥（仅本次）',secret=True)
+        hint='已找到本轮提交记录，将查询原任务。' if mode=='resume' else '第 1 个节点上传产品图，第 2 个上传对标 12 宫格。'
+        ttk.Label(panel,text=hint,wraplength=420).grid(row=len(fields),columnspan=2,sticky='w',pady=(10,3))
+        def go():
+            key=fields['API 密钥（仅本次）'].get().strip() or existing_key
+            if not key:
+                mb.showerror('RunningHub','请输入密钥，或设置 RUNNINGHUB_API_KEY。',parent=form)
+                return
+            args=[sys.executable,'-EsB','-X','utf8',str(HOME/'runninghub.py'),mode,str(batch),'--wait','60']
+            if mode=='submit':
+                from urllib.parse import urlsplit
+                values={k:v.get().strip() for k,v in fields.items()}
+                workflow=values['工作流链接或数字 ID']
+                host=config.get('host','www.runninghub.cn')
+                if workflow.startswith('https://'):
+                    parsed=urlsplit(workflow)
+                    if parsed.hostname in ('www.runninghub.cn','www.runninghub.ai','runninghub.cn','runninghub.ai'):
+                        workflow=parsed.path.strip('/').split('/')[-1]
+                        host='www.runninghub.ai' if parsed.hostname.endswith('.ai') else 'www.runninghub.cn'
+                output=values['MP4 输出节点 ID']
+                tier=values['实例规格']
+                pack=batch/PACK
+                preferred=sorted(pack.glob('*Ref2VA*.txt'))
+                prompt_file=preferred[0].name if preferred else '下一版.txt'
+                bindings=[]
+                for label,name,kind in [('产品图节点 ID:字段','Picture_001.png','file'),
+                                        ('12 宫格节点 ID:字段','对标12宫格.jpg','file'),
+                                        ('提示词节点 ID:字段',prompt_file,'textFile')]:
+                    node,_,field_name=values[label].partition(':')
+                    if not node.isdigit() or not field_name.strip() or not (pack/name).is_file():
+                        mb.showerror('RunningHub',f'核对 {label} 和参考包中的 {name}。',parent=form)
+                        return
+                    bindings.append({'nodeId':node,'fieldName':field_name.strip(),kind:f'{PACK}/{name}'})
+                if not workflow.isdigit() or not output.isdigit() or tier not in ('default','plus','ultra'):
+                    mb.showerror('RunningHub','请核对工作流 ID、MP4 输出节点和实例规格。',parent=form)
+                    return
+                if not mb.askyesno('提交一条生成',
+                    f'将上传产品图和对标 12 宫格，并使用「{prompt_file}」提交一条，可能消耗额度。确认你有权上传这两张图并继续？',parent=form):
+                    return
+                save(local,{'host':host,'workflowId':workflow,'outputNode':output,'instanceType':tier,'inputs':bindings})
+                args+=['--config',str(local)]
+            form.destroy()
+            for control in actions:
+                control.configure(state='disabled')
+            status.config(text='RunningHub 正在处理…')
+            def completed(message,failed):
+                for control in actions:
+                    control.configure(state='normal')
+                status.config(text='RunningHub 请求失败。' if failed else 'RunningHub 状态已更新。')
+                (mb.showerror if failed else mb.showinfo)('RunningHub',message)
+            def work():
+                try:
+                    result=subprocess.run(args,env={**os.environ,'RUNNINGHUB_API_KEY':key},
+                                          capture_output=True,encoding='utf-8',errors='replace')
+                    message='\n'.join(part.strip() for part in (result.stdout,result.stderr) if part.strip())
+                    win.after(0,completed,message or '未返回任务结果。',result.returncode!=0)
+                except OSError as error:
+                    win.after(0,completed,str(error),True)
+            threading.Thread(target=work,daemon=True).start()
+        ttk.Button(panel,text='续查并下载' if mode=='resume' else '上传并提交 1 条',command=go).grid(row=len(fields)+1,column=1,sticky='e',pady=(10,0))
+
     def reuse():
         f=fd.askopenfilename(title='选择已验证的建议所在轮次',initialdir=last or ROOT,filetypes=[('记录','记录.json')])
         if not f:return
@@ -586,6 +682,7 @@ def gui():
             os.startfile(ROOT)
     button(tools,'历史批次',open_history,'Dark').pack(side='left')
     button(tools,'确认规则',reuse,'Dark').pack(side='left',padx=8)
+    button(tools,'RunningHub',runninghub_dialog,'Dark').pack(side='left')
     button(bar,'评分并拼接',lambda:start('mix'),'Go',12).pack(side='right')
     button(bar,'只做参考包',lambda:start('pack'),'Soft',11).pack(side='right',padx=10)
     button(bar,'运行样片',lambda:start('demo'),'Plain').pack(side='right')
