@@ -98,6 +98,56 @@ def join(paths,out,size):
     return d
 def scope(product,platform):
     return ROOT/hashlib.sha256(json.dumps([product,platform]).encode()).hexdigest()[:12]
+
+def approve_for_long_video(batch, clip):
+    info=read(batch/'记录.json')
+    if not info.get('产品') or not info.get('平台'):
+        raise ValueError('此批次缺少产品或平台。请从工作站生成正式参考包。')
+    clip=clip.resolve()
+    if clip.parent!=(batch/CLIP).resolve():
+        raise ValueError('请选择该批次「03_H3生成视频」里的原片。')
+    duration,audio=probe(clip)
+    if not 14.95<=duration<=30.05 or not audio:
+        raise ValueError('长片只收录 15–30 秒且带音轨的成片。')
+    group=scope(info['产品'],info['平台'])/'长片'
+    originals=group/'已通过片段'
+    originals.mkdir(parents=True,exist_ok=True)
+    ledger=group/'入选记录.json'
+    state=read(ledger) if ledger.exists() else {'待拼接':[],'已导出':[]}
+    waiting=state['待拼接']
+    checksum=digest(clip)
+    if any(checksum in film['sha256'] for film in state['已导出']):
+        raise ValueError('这条片段已经用于之前的长片。')
+    def store():
+        temp=ledger.with_suffix('.tmp')
+        save(temp,state)
+        temp.replace(ledger)
+    if not any(row['sha256']==checksum for row in waiting):
+        copy=originals/(checksum+clip.suffix.lower())
+        shutil.copyfile(clip,copy)
+        waiting.append({'file':copy.name,'source':str(clip),'sha256':checksum,'seconds':duration})
+        store()
+    total=0
+    for count,row in enumerate(waiting,1):
+        total+=row['seconds']
+        if total>=120:
+            break
+    if total<120:
+        return total,None
+    selected=waiting[:count]
+    output=group/MIX/datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    output.mkdir(parents=True)
+    sample=output/'画幅.jpg'
+    frame(originals/selected[0]['file'],.2,sample)
+    with Image.open(sample) as first:
+        size=first.size
+    result=output/'成片.mp4'
+    actual=join([originals/item['file'] for item in selected],result,size)
+    state['已导出'].append({'成片':str(result),'成片秒数':actual,'sha256':[item['sha256'] for item in selected],'原片顺序':selected})
+    state['待拼接']=waiting[count:]
+    store()
+    return actual,result
+
 def confirm(folder,keys):
     data=read(folder/'记录.json')
     p=folder.parent/'已确认规则.json'
@@ -665,6 +715,37 @@ def gui():
             threading.Thread(target=work,daemon=True).start()
         ttk.Button(panel,text='续查并下载' if mode=='resume' else '上传并提交 1 条',command=go).grid(row=len(fields)+1,column=1,sticky='e',pady=(10,0))
 
+
+    def approve_clip():
+        filename=fd.askopenfilename(title='选择你已看完并确认通过的 15–30 秒成片',
+                                    initialdir=(last/CLIP) if last else ROOT,
+                                    filetypes=[('视频','*.mp4 *.mov *.mkv *.webm')],parent=win)
+        if not filename:
+            return
+        clip=Path(filename)
+        batch=clip.parent.parent
+        if clip.parent.name!=CLIP or not (batch/'记录.json').is_file():
+            mb.showerror('加入长片','请选择某一个批次的「03_H3生成视频」中的视频。',parent=win)
+            return
+        if not mb.askyesno('确认通过',f'将「{clip.name}」按确认顺序加入长片。累计满 120 秒时自动拼接。继续？',parent=win):
+            return
+        for control in actions:
+            control.configure(state='disabled')
+        status.config(text='正在收录通过片段…')
+        def complete(message,error):
+            for control in actions:
+                control.configure(state='normal')
+            status.config(text='长片队列已更新。' if not error else '长片队列处理未完成。')
+            (mb.showerror if error else mb.showinfo)('长片',message,parent=win)
+        def work():
+            try:
+                seconds,output=approve_for_long_video(batch,clip)
+                msg=f'已导出 {seconds:.2f} 秒长片。\n{output}' if output else f'已累计 {seconds:.2f} 秒，还需 {120-seconds:.2f} 秒。'
+                win.after(0,complete,msg,False)
+            except (ValueError,RuntimeError,OSError,KeyError) as error:
+                win.after(0,complete,str(error),True)
+        threading.Thread(target=work,daemon=True).start()
+
     def reuse():
         f=fd.askopenfilename(title='选择已验证的建议所在轮次',initialdir=last or ROOT,filetypes=[('记录','记录.json')])
         if not f:return
@@ -683,6 +764,7 @@ def gui():
     button(tools,'历史批次',open_history,'Dark').pack(side='left')
     button(tools,'确认规则',reuse,'Dark').pack(side='left',padx=8)
     button(tools,'RunningHub',runninghub_dialog,'Dark').pack(side='left')
+    button(tools,'通过并入长片',approve_clip,'Dark').pack(side='left',padx=(8,0))
     button(bar,'评分并拼接',lambda:start('mix'),'Go',12).pack(side='right')
     button(bar,'只做参考包',lambda:start('pack'),'Soft',11).pack(side='right',padx=10)
     button(bar,'运行样片',lambda:start('demo'),'Plain').pack(side='right')
