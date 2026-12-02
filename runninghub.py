@@ -50,8 +50,8 @@ def submit(batch, config, host, key, record):
                 raise ValueError(f'批次内找不到输入文件 {value}。')
             value=path.read_text('utf-8-sig') if kind=='textFile' else path
         nodes.append((str(node_id),field,kind,value))
-    if not nodes or not any(kind=='file' and value.name=='对标12宫格.jpg' for _,_,kind,value in nodes):
-        raise ValueError('请绑定对标12宫格.jpg 对应的图片加载节点。')
+    if not any(kind=='file' for _,_,kind,_ in nodes):
+        raise ValueError('请绑定至少一份参考文件对应的加载节点。')
     bindings=[]
     for node,field,kind,value in nodes:
         if kind=='file':
