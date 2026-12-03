@@ -1014,6 +1014,73 @@ def gui():
                 win.after(0,finish)
         threading.Thread(target=work,daemon=True).start()
 
+    def automatic_work():
+        nonlocal monitor_stop
+        if monitor_stop and not monitor_stop.is_set():
+            monitor_stop.set()
+            status.config(text='正在停止自动工作…')
+            return
+        config_file=HOME/'自动工作.local.json'
+        config=read(config_file) if config_file.is_file() else {}
+        directory=config.get('素材目录')
+        if not directory or not Path(directory).is_dir():
+            directory=fd.askdirectory(title='选择素材目录：产品图和对标视频放在此目录',parent=win)
+            if not directory:
+                return
+        root=Path(directory)
+        image_types={'.png','.jpg','.jpeg','.webp'}
+        # Prefer explicitly named product folders. Root images are a fallback.
+        images=sorted(p for p in root.rglob('*') if p.is_file() and p.suffix.lower() in image_types
+                      and any(word in str(p.relative_to(root)).lower() for word in ('产品','三视','product')))
+        if not images:
+            images=sorted(p for p in root.iterdir() if p.is_file() and p.suffix.lower() in image_types)
+        if not images:
+            mb.showerror('自动工作','素材目录中尚未找到产品图。把产品图放入「产品图」子目录后重试。',parent=win)
+            return
+        product=fields[0].get().strip() or config.get('产品') or root.name
+        platform=fields[1].get().strip() or config.get('平台') or '通用'
+        fields[0].set(product)
+        fields[1].set(platform)
+        seconds=int(config.get('目标秒',15))
+        if not 15<=seconds<=30:
+            return mb.showerror('自动工作','自动配置的目标秒须在 15–30 秒之间。',parent=win)
+        assets=HOME/'自动素材'
+        assets.mkdir(exist_ok=True)
+        tiles=[]
+        for path in images:
+            with Image.open(path) as image:
+                tiles.append(ImageOps.contain(ImageOps.exif_transpose(image).convert('RGB'),(512,512)))
+        columns=min(3,len(tiles))
+        sheet=Image.new('RGB',(columns*512,math.ceil(len(tiles)/columns)*512),'white')
+        for index,tile in enumerate(tiles):
+            sheet.paste(tile,((index%columns)*512+(512-tile.width)//2,(index//columns)*512+(512-tile.height)//2))
+        target=assets/'产品参考合图.png'
+        sheet.save(target)
+        save(config_file,{'素材目录':str(root),'产品':product,'平台':platform,'目标秒':seconds})
+        setfiles(1,[target])
+        video_folder=root/'对标视频'
+        if not video_folder.is_dir():
+            video_folder=root
+        monitor_stop=threading.Event()
+        event=monitor_stop
+        auto_button.configure(text='停止自动工作')
+        status.config(text='自动工作中：等待视频。产品图已自动整理。')
+        def log(message):
+            win.after(0,lambda:status.config(text=message[:90]))
+        def completed(error):
+            nonlocal monitor_stop
+            if monitor_stop is event:
+                monitor_stop=None
+                auto_button.configure(text='自动工作')
+                status.config(text=error or '自动工作已停止')
+        def work():
+            try:
+                watch_reference_folder(video_folder,product,platform,[target],seconds,event,log)
+                win.after(0,completed,None)
+            except Exception as error:
+                win.after(0,completed,str(error))
+        threading.Thread(target=work,daemon=True).start()
+
     def runninghub_dialog():
         batch_name=fd.askdirectory(title='选择要提交或续查的工作站批次',initialdir=last or ROOT,parent=win)
         if not batch_name:
@@ -1291,6 +1358,8 @@ def gui():
     button(bar,'评分并拼接',lambda:start('mix'),'Soft',12).pack(side='right')
     button(bar,'只做参考包',lambda:start('pack'),'Soft',11).pack(side='right',padx=10)
     button(bar,'运行样片',lambda:start('demo'),'Plain').pack(side='left')
+    auto_button=button(bar,'自动工作',automatic_work,'Go')
+    auto_button.pack(side='left',padx=(8,0))
     watch_button=button(bar,'批量监听',batch_watch,'Go')
     watch_button.pack(side='left',padx=(8,0))
     win.update_idletasks()
