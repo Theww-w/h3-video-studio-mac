@@ -33,6 +33,13 @@ document.getElementById('soundSource').onclick=()=>{a.muted=false;b.muted=true};
 document.getElementById('soundResult').onclick=()=>{a.muted=true;b.muted=false};
 a.addEventListener('seeked',sync);a.addEventListener('ended',()=>b.pause());
 </script></html>'''
+    review=batch/'RunningHub复核.json'
+    if review.is_file():
+        data=json.loads(review.read_text('utf-8'))
+        name=data.get('复核批次','')
+        if name and (batch.parent/name/'报告.html').is_file():
+            href='../'+quote(name)+'/报告.html'
+            page=page.replace('<script>',f'<p><a style="color:#96ddb9" href="{html.escape(href,quote=True)}">查看分段相似度辅助报告</a></p><script>')
     path=batch/'原片生成片对比.html'
     path.write_text(page.replace('SOURCE',original).replace('OUTPUT',output),encoding='utf-8')
     return path
