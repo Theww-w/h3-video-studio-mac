@@ -706,74 +706,86 @@ def gui():
         b=ttk.Button(parent,text=text,command=fn,style=kind+'.TButton',cursor='hand2',width=width)
         actions.append(b)
         return b
-    import random
-    background=tk.Canvas(win,highlightthickness=0,bg=base)
-    background.place(relwidth=1,relheight=1)
-    rng=random.Random()
-    particles=[]
-    size=[1,1]
-    glow_x=glow_y=0
-    sprite=Image.new('RGBA',(180,180))
-    sprite.putdata([(91,234,101,round(42*max(0,1-math.hypot(x-90,y-90)/90)**2))
-                    for y in range(180) for x in range(180)])
-    glow=ImageTk.PhotoImage(sprite)
-    glow_id=background.create_image(-180,-180,image=glow)
-    def gradient(event):
-        w,h=event.width,event.height
-        size[:]=w,h
-        background.delete('haze')
-        for row in range(48):
-            t=row/47
-            color='#%02x%02x%02x'%(int(8+4*t),int(11+12*t),int(10+6*t))
-            background.create_rectangle(0,h*row/48,w,h*(row+1)/48+1,fill=color,outline='',tags='haze')
-        for x in range(0,w,74):
-            background.create_line(x,0,x,h,fill='#17251d',tags='haze')
-        for y in range(0,h,74):
-            background.create_line(0,y,w,y,fill='#17251d',tags='haze')
-        background.tag_lower('haze')
-        for dot in particles:
-            dot[1]%=w
-            dot[2]%=h
-    background.bind('<Configure>',gradient)
-    for i in range(72):
-        radius=rng.uniform(.85,2.1)
-        color=('#5bea65','#95cda7','#315842')[i%3]
-        item=background.create_oval(0,0,0,0,fill=color,outline='')
-        particles.append([item,rng.uniform(0,940),rng.uniform(0,730),rng.uniform(-.5,.5),rng.uniform(-.5,.5),radius])
-    def drift():
-        nonlocal glow_x,glow_y
-        w,h=size
-        if win.winfo_viewable() and w>1 and h>1:
-            screen_x,screen_y=win.winfo_pointerxy()
-            x,y=screen_x-win.winfo_rootx(),screen_y-win.winfo_rooty()
-            inside=0<=x<w and 0<=y<h
-            if inside:
-                glow_x+=(x-glow_x)*.24
-                glow_y+=(y-glow_y)*.24
-                background.coords(glow_id,glow_x,glow_y)
-                background.itemconfigure(glow_id,state='normal')
-            else:
-                background.itemconfigure(glow_id,state='hidden')
-            for dot in particles:
-                item,dx,dy,vx,vy,r=dot
-                if x is not None and 0<=x<w and 0<=y<h:
-                    distance=math.hypot(x-dx,y-dy)
-                    if 7<distance<140:
-                        pull=.8*(1-distance/140)/distance
-                        vx+=(x-dx)*pull
-                        vy+=(y-dy)*pull
-
-                dot[1]=(dx+vx)%w
-                dot[2]=(dy+vy)%h
-                background.coords(item,dot[1]-r,dot[2]-r,dot[1]+r,dot[2]+r)
-        win.after(33,drift)
-    win.after(0,drift)
     head=panel(win,base,padx=0,pady=0)
     head.pack(fill='x',padx=30,pady=(26,0))
     label(head,'H3 视频工作站',28,ink,True).pack(side='left')
     utility=panel(head,base)
     utility.pack(side='right',anchor='center')
-    toolbar=panel(win,base)
+    style.configure('TNotebook',background=base,borderwidth=0)
+    style.configure('TNotebook.Tab',background=pale,foreground=muted,font=font(14,True),padding=(20,10))
+    style.map('TNotebook.Tab',background=[('selected','#214c3d')],foreground=[('selected',ink)])
+    notebook=ttk.Notebook(win)
+    notebook.pack(fill='both',expand=True,padx=24,pady=(20,24))
+    main=panel(notebook,base,padx=20,pady=20)
+    advanced=panel(notebook,base)
+    notebook.add(main,text='自动制作')
+    notebook.add(advanced,text='模板与手动工具')
+    label(main,'导入对标视频',23,ink,True).pack(anchor='w')
+    inputs_shell,input_area=rounded_panel(main,padx=20,pady=20)
+    inputs_shell.pack(fill='x',pady=(16,20))
+    input_buttons=panel(input_area)
+    input_buttons.pack(fill='x')
+    input_hint=label(input_area,'使用已保存的产品图和工作流，导入后自动处理。',13,muted)
+    input_hint.pack(anchor='w',pady=(14,0))
+    queue_heading=panel(main,base)
+    queue_heading.pack(fill='x',pady=(0,12))
+    label(queue_heading,'任务进度',20,ink,True).pack(side='left')
+    controls=panel(queue_heading,base)
+    controls.pack(side='right')
+    style.configure('Queue.Treeview',background='#10271f',fieldbackground='#10271f',
+                    foreground=ink,rowheight=44,font=font(13),borderwidth=0)
+    style.configure('Queue.Treeview.Heading',background=pale,foreground=muted,font=font(12,True),padding=10)
+    queue=ttk.Treeview(main,columns=('video','generation','deepseek'),show='headings',style='Queue.Treeview',height=6)
+    for column,title,width in [('video','对标视频',380),('generation','视频生成',170),('deepseek','提示词优化',170)]:
+        queue.heading(column,text=title)
+        queue.column(column,width=width,anchor='w')
+    queue.pack(fill='both',expand=True)
+    queue_paths={}
+    def open_selected(event=None):
+        selection=queue.selection()
+        if not selection:
+            return
+        folder=queue_paths.get(selection[0])
+        if folder:
+            subprocess.Popen(['/usr/bin/open',str(folder)])
+    queue.bind('<Double-1>',open_selected)
+    queue_footer=panel(main,base)
+    queue_footer.pack(fill='x',pady=(12,0))
+    label(queue_footer,'双击任务查看该批次文件',12,muted).pack(side='left')
+    summary=label(queue_footer,'',12,muted)
+    summary.pack(side='right')
+    def refresh_queue():
+        try:
+            config_file=HOME/'自动工作.local.json'
+            config=read(config_file) if config_file.is_file() else {}
+            root=Path(config.get('素材目录',str(HOME)))
+            record=root/'自动队列.json'
+            items=read(record) if record.is_file() else {}
+            current=set()
+            for identity,item in items.items():
+                current.add(identity)
+                folder=Path(item['批次'])
+                queue_paths[identity]=folder
+                metadata=folder/'记录.json'
+                data=read(metadata) if metadata.is_file() else {}
+                source=data.get('来源及许可',folder.name)
+                source=Path(source).name
+                values=(source,item.get('状态','等待处理'),item.get('DeepSeek状态','等待视频完成'))
+                if queue.exists(identity):
+                    queue.item(identity,values=values)
+                else:
+                    queue.insert('',0,iid=identity,values=values)
+            for identity in queue.get_children():
+                if identity not in current:
+                    queue.delete(identity)
+                    queue_paths.pop(identity,None)
+            used=sum(item.get('计费尝试',0) for item in items.values())
+            summary.config(text=f"已提交 {used} / {config.get('自动提交上限',0)}   ·   同时 {config.get('同时任务数',1)} 条")
+        except (OSError,ValueError,KeyError):
+            summary.config(text='任务记录读取中…')
+        win.after(2000,refresh_queue)
+    win.after(0,refresh_queue)
+    toolbar=panel(advanced,base)
     toolbar.pack(fill='x',padx=30,pady=(20,0))
     toolbar.columnconfigure(0,weight=1)
     toolbar.columnconfigure(1,weight=1)
@@ -789,7 +801,7 @@ def gui():
     label(tools_right,'生成与成片',12,muted).pack(anchor='w',pady=(0,8))
     production=panel(tools_right)
     production.pack(fill='x')
-    box=panel(win,base,padx=22,pady=14)
+    box=panel(advanced,base,padx=22,pady=14)
     box.pack(fill='both',expand=True,padx=22,pady=(12,22))
     for i,w in enumerate([4,6]):box.columnconfigure(i,weight=w,uniform='columns')
     box.rowconfigure(0,weight=1)
@@ -907,8 +919,8 @@ def gui():
     ttk.Checkbutton(box,text='拼接 2–3 分钟长片',variable=long_video).grid(row=2,column=1,sticky='e')
     bar=panel(box,base)
     bar.grid(row=3,columnspan=2,sticky='ew',pady=(10,0))
-    status_row=panel(box,base)
-    status_row.grid(row=4,columnspan=2,sticky='ew',pady=(12,0))
+    status_row=panel(main,base)
+    status_row.pack(fill='x',pady=(16,0))
     meter=tk.Canvas(status_row,width=32,height=18,bg=base,highlightthickness=0)
     meter.pack(side='left',padx=(0,8))
     dots=[meter.create_oval(x,6,x+5,11,fill=line,outline='') for x in (3,13,23)]
@@ -1465,26 +1477,39 @@ def gui():
     button(tools,'宫格抽帧',action_dialog,'Dark').pack(side='left',padx=4)
     button(tools,'DeepSeek',deepseek_dialog,'Dark').pack(side='left',padx=4)
     button(tools,'固定模板',fixed_template_dialog,'Dark').pack(side='left',padx=4)
-    button(utility,'历史批次',open_history,'Dark').pack(side='left')
-    button(utility,'确认规则',reuse,'Dark').pack(side='left',padx=8)
+    button(utility,'打开结果',open_history,'Dark').pack(side='left')
+    button(production,'确认规则',reuse,'Dark').pack(side='left',padx=8)
     button(production,'RunningHub',runninghub_dialog,'Dark').pack(side='left')
     button(production,'通过并入长片',approve_clip,'Dark').pack(side='left',padx=(8,0))
     button(bar,'评分并拼接',lambda:start('mix'),'Soft',12).pack(side='right')
     button(bar,'只做参考包',lambda:start('pack'),'Soft',11).pack(side='right',padx=10)
     button(bar,'运行样片',lambda:start('demo'),'Plain').pack(side='left')
-    button(production,'批量设置',automatic_settings,'Dark').pack(side='left',padx=(8,0))
-    document_button=button(bar,'导入链接文档',import_link_document,'Soft')
-    document_button.pack(side='left',padx=(8,0))
-    auto_button=button(bar,'自动工作',automatic_work,'Go')
+    button(utility,'生成设置',automatic_settings,'Dark').pack(side='left',padx=(8,0))
+    button(input_buttons,'上传本地视频',lambda:pick(0),'Go',16).pack(side='left',padx=(0,12))
+    button(input_buttons,'粘贴视频链接',download,'Soft',16).pack(side='left',padx=(0,12))
+    document_button=button(input_buttons,'导入链接文档',import_link_document,'Soft',16)
+    document_button.pack(side='left')
+    auto_button=button(controls,'自动工作',automatic_work,'Go')
     auto_button.pack(side='left',padx=(8,0))
     watch_button=button(bar,'批量监听',batch_watch,'Go')
     watch_button.pack(side='left',padx=(8,0))
     win.update_idletasks()
     win.minsize(1020,win.winfo_reqheight())
     win.after(0,animate_status)
-    win.geometry(f'1080x{max(win.winfo_reqheight(),740)}')
+    win.geometry(f'1100x{max(win.winfo_reqheight(),740)}')
 
-    if '--ui-test' in sys.argv: win.after(350,win.destroy)
+    if '--layout-test' in sys.argv:
+        def check_layout():
+            win.update_idletasks()
+            for widget in (input_buttons,queue,queue_footer,status_row):
+                assert widget.winfo_width()>100
+                assert widget.winfo_rootx()>=win.winfo_rootx()
+                assert widget.winfo_rootx()+widget.winfo_width()<=win.winfo_rootx()+win.winfo_width()
+            assert notebook.index('end')==2
+            print('PASS main import actions, task table, footer bounds and two workflow tabs',flush=True)
+            win.destroy()
+        win.after(500,check_layout)
+    elif '--ui-test' in sys.argv: win.after(350,win.destroy)
     elif (HOME/'自动工作.local.json').is_file() and read(HOME/'自动工作.local.json').get('自动启动'):
         win.after(500,automatic_work)
     win.mainloop()
