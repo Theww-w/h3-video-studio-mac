@@ -4,7 +4,7 @@ from datetime import datetime
 import numpy as np
 import cv2
 import onnxruntime as ort
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageDraw
 from reference_download import download_reference
 
 HOME = Path(__file__).resolve().parent
@@ -252,7 +252,7 @@ def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,
         info['图片映射'].append([f'<Picture {i}>',p.name,origin])
         return net.encode(img)
     products=np.stack([label(p,'产品 '+p.name) for p in pics])
-    _,cuts=scan(ref,length)
+    reference_frames,cuts=scan(ref,length)
     shots=[]
     for i,(a,b) in enumerate(cuts,1):
         p=folder/'预览'/f'ref_{i}.jpg'
@@ -261,15 +261,13 @@ def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,
         shots.append((a/length*seconds,b/length*seconds,v))
     save(pack/'图序.json',info['图片映射'])
     log('正在制作对标 12 宫格…')
-    grid_parts=cuts[:]
-    if len(grid_parts)>12:
-        indices=np.linspace(0,len(grid_parts)-1,12).round().astype(int)
-        grid_parts=[grid_parts[i] for i in indices]
-    while len(grid_parts)<12:
-        i=max(range(len(grid_parts)),key=lambda i:grid_parts[i][1]-grid_parts[i][0])
-        start,end=grid_parts[i]
-        middle=(start+end)/2
-        grid_parts[i:i+1]=[(start,middle),(middle,end)]
+    from studio_extensions import action_grid
+    selection_file=parent/'剪菜区间.json'
+    selection=read(selection_file) if selection_file.is_file() else {}
+    ranges=selection.get('区间',[]) if selection.get('视频SHA256')==digest(ref) else []
+    grid_parts,method=action_grid(reference_frames,cuts,length,ranges)
+    info['宫格抽帧方式']=method
+    info['剪菜区间']=ranges
     grid=Image.new('RGB',(1920,1080),'#15191e')
     grid_times=[]
     for i,(start,end) in enumerate(grid_parts):
@@ -281,6 +279,12 @@ def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,
             tile=ImageOps.contain(im,(480,360))
             grid.paste(tile,((i%4)*480+(480-tile.width)//2,(i//4)*360+(360-tile.height)//2))
         grid_times.append({'格':i+1,'视频秒':round(at,3)})
+    draw=ImageDraw.Draw(grid)
+    for item in grid_times:
+        index=item['格']-1
+        x,y=(index%4)*480,(index//4)*360
+        draw.rectangle((x,y,x+180,y+24),fill='black')
+        draw.text((x+8,y+5),f"{item['格']:02}  {item['视频秒']:.2f}s",fill='white')
     grid.save(pack/'对标12宫格.jpg',quality=94)
     save(pack/'12宫格时间.json',grid_times)
     write(pack/'初版.txt',prompt(len(pics),shots,seconds,rules,[]))
@@ -607,6 +611,7 @@ main{animation:arrive .24s ease-out both}
         tone='ok' if state.startswith('入选') else '' if state=='合格备选' else 'bad'
         score='—' if row['score'] is None else f'{row["score"]:.2f}'
         return f'<span class="num">{row["id"]:02}</span><span class="file">{esc(row["name"])}</span><b class="score">{score}</b><span class="flag {tone}">{esc(state)}</span>'
+    parts.append('<p>'+esc(data.get('宫格抽帧方式','按镜头抽样'))+'</p>')
     if rows:
         parts.append(f'<section class="review"><h2>候选评分　<span class="pill">{len(order)} / {len(rows)} 条入选</span></h2><p><span class="key">■ 抽样通过</span>　<span class="alert">▨ 待复核</span>　点击色块查看该段对比图</p>')
     for row in rows:
@@ -625,6 +630,7 @@ main{animation:arrive .24s ease-out both}
     grid_links=(f'<a href="{PACK}/对标12宫格.jpg">对标 12 宫格</a><a href="{PACK}/12宫格时间.json">宫格时间</a>'
                 if (folder/PACK/'对标12宫格.jpg').is_file() else '')
     parts.append(f'<section class="files"><h2>H3 参考包</h2><div class="flex"><a href="{PACK}/初版.txt">初版提示词</a><a href="{PACK}/下一版.txt">下一版提示词</a><a href="{PACK}/改动.txt">查看改动</a><a href="{PACK}/图序.json">图片顺序</a>{grid_links}<a href="记录.json">完整记录</a></div><p>已沿用　{"、".join(data["已应用规则"]) or "无"}<br>待确认　{"、".join(data["建议规则"]) or "无"}</p></section>')
+    parts.append('<p>'+esc(data.get('宫格抽帧方式','按镜头抽样'))+'</p>')
     if rows:
         parts.append(f'<h2 class="subtitle">逐段核对</h2><p>DINOv2 相似度按时长加权，产品占 70%，对标占 30%。任一抽样低于产品 {data["门槛"]} 分或对标 45 分、疑似空帧或缺音轨，整条待复核。各段只看中点，背景、遮挡和角度会影响分数。分数不代表准确率。点击图片可放大。</p>')
     for row in rows:
@@ -1169,6 +1175,76 @@ def gui():
         threading.Thread(target=work,daemon=True).start()
 
 
+
+    def action_dialog():
+        from tkinter import simpledialog
+        from studio_extensions import parse_ranges
+        p,t=[v.get().strip() for v in fields[:2]]
+        if not p or not t or not paths[0]:
+            return mb.showerror('剪菜过程','先填产品、平台并选择对标视频。')
+        source=Path(paths[0][0])
+        value=simpledialog.askstring('剪菜过程','填写完整剪菜动作起止秒，例如 3.2-6.8, 9-12。留空恢复自动动作候选。',parent=win)
+        if value is None:
+            return
+        try:
+            duration,_=probe(source)
+            ranges=parse_ranges(value,duration)
+            parent=scope(p,t)
+            parent.mkdir(parents=True,exist_ok=True)
+            save(parent/'剪菜区间.json',{'视频SHA256':digest(source),'区间':ranges})
+            mb.showinfo('剪菜过程','已保存。12 宫格优先覆盖指定动作的开始、接触、闭合及结束，保留场景帧。',parent=win)
+        except (ValueError,RuntimeError,OSError) as error:
+            mb.showerror('剪菜过程',str(error),parent=win)
+
+    def deepseek_dialog():
+        from studio_extensions import generate_dialogue
+        p,t=[v.get().strip() for v in fields[:2]]
+        parent=scope(p,t)
+        config_file=parent/'固定模板.json'
+        if not config_file.is_file():
+            return mb.showerror('DeepSeek','先用「固定模板」导入最佳提示词。')
+        from tkinter import simpledialog
+        key=os.environ.get('DEEPSEEK_API_KEY','')
+        if not key:
+            key=simpledialog.askstring('DeepSeek','API 密钥，仅本次保存在内存中',show='*',parent=win)
+        if not key:
+            return
+        brief=simpledialog.askstring('DeepSeek','输入新口播要求，例如卖点、语气和时长。此次将调用 API。',parent=win)
+        if not brief:
+            return
+        data=read(config_file)
+        baseline=load_fixed_prompt(parent)
+        if baseline is None:
+            return
+        status.config(text='DeepSeek 正在生成口播…')
+        def done(result,error):
+            if error:
+                status.config(text='DeepSeek 请求失败')
+                mb.showerror('DeepSeek',error,parent=win)
+                return
+            edited=simpledialog.askstring('确认新口播','审核或编辑后保存，取消则放弃。本次只有口播会替换。',initialvalue=result,parent=win)
+            if edited is None:
+                status.config(text='已放弃本次口播')
+                return
+            try:
+                current=read(config_file)
+                if current!=data:
+                    raise ValueError('模板在请求期间已修改，请重新生成。')
+                template=(parent/data['提示词']).read_text('utf-8')
+                locked_prompt(template,data['原口播'],edited)
+                data['新口播']=edited
+                save(config_file,data)
+                status.config(text='新口播已保存，下一轮参考包使用固定动作场景')
+            except (OSError,ValueError) as err:
+                mb.showerror('DeepSeek',str(err),parent=win)
+        def work():
+            try:
+                result=generate_dialogue(key,data['原口播'],brief)
+                win.after(0,done,result,None)
+            except Exception as error:
+                win.after(0,done,None,str(error))
+        threading.Thread(target=work,daemon=True).start()
+
     def fixed_template_dialog():
         p,t=[v.get().strip() for v in fields[:2]]
         if not p or not t:
@@ -1211,6 +1287,8 @@ def gui():
             subprocess.run(['/usr/bin/open',str(ROOT)],check=True)
         else:
             os.startfile(ROOT)
+    button(tools,'剪菜过程',action_dialog,'Dark').pack(side='left',padx=4)
+    button(tools,'DeepSeek',deepseek_dialog,'Dark').pack(side='left',padx=4)
     button(tools,'固定模板',fixed_template_dialog,'Dark').pack(side='left',padx=4)
     button(tools,'历史批次',open_history,'Dark').pack(side='left')
     button(tools,'确认规则',reuse,'Dark').pack(side='left',padx=8)
