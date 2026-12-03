@@ -1,0 +1,148 @@
+"""Persistent automatic queue. A recorded submission is always resumed."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+
+def watch(home, config, stop, log):
+    import studio as s
+    home = Path(home)
+    root = Path(config['素材目录'])
+    state_path = root/'自动队列.json'
+    state = s.read(state_path) if state_path.exists() else {}
+    mapping_path = Path(config['云端配置'])
+    cloud = s.read(mapping_path)
+    key = os.environ.get('RUNNINGHUB_API_KEY', '')
+    if not key:
+        stored=subprocess.run(['/usr/bin/security','find-generic-password','-s','H3Studio.RunningHub','-a',os.environ.get('USER','user'),'-w'],capture_output=True,text=True)
+        key=stored.stdout.strip() if stored.returncode==0 else ''
+    if not key:
+        raise ValueError('自动生成需要 RUNNINGHUB_API_KEY 或钥匙串中的 H3Studio.RunningHub。')
+    product = Path(config['产品合图'])
+    videos = root/'对标视频'
+    snapshots = {}
+    next_poll = 0
+
+    def request(mode, batch):
+        args = [sys.executable, str(home/'runninghub.py'), mode, str(batch), '--wait', '0']
+        if mode == 'submit':
+            args += ['--config', str(batch/'runninghub.local.json')]
+        result = subprocess.run(args, capture_output=True, text=True,
+                                env={**os.environ, 'RUNNINGHUB_API_KEY': key})
+        log((result.stdout+result.stderr).strip().replace(key, '[redacted]')[-500:])
+        return result.returncode
+
+    def persist():
+        temp = state_path.with_suffix('.tmp')
+        s.save(temp, state)
+        temp.replace(state_path)
+
+    while not stop.is_set():
+        if time.monotonic() >= next_poll:
+            next_poll = time.monotonic()+20
+            for item in state.values():
+                if item['状态'] not in ('已提交', '提交待核对'):
+                    continue
+                batch = Path(item['批次'])
+                task = batch/'RunningHub任务.json'
+                if not task.exists() or not s.read(task).get('taskId'):
+                    item['状态'] = '提交待核对'
+                    continue
+                request('resume', batch)
+                task_id = s.read(task)['taskId']
+                if (batch/s.CLIP/f'RunningHub_{task_id}.mp4').exists():
+                    item['状态'] = '已下载'
+                    s.log_runninghub_review(batch, log)
+                persist()
+
+        for source in sorted(videos.glob('*')):
+            if stop.is_set():
+                break
+            if source.suffix.lower() not in ('.mp4', '.mov', '.mkv', '.webm') or not source.is_file():
+                continue
+            stat = source.stat()
+            signature = (stat.st_size, stat.st_mtime_ns)
+            previous = snapshots.get(source)
+            snapshots[source] = signature
+            if previous != signature:
+                continue
+            checksum = s.digest(source)
+            if checksum in state:
+                continue
+            # Budget counts attempts across restarts, including ambiguous submissions.
+            used = sum(item.get('计费尝试', 0) for item in state.values())
+            if used >= config.get('自动提交上限', 0):
+                log('自动提交额度已用完，已有任务继续下载。')
+                continue
+            batch = s.run(config['产品'], config['平台'], str(source), source, [product], [],
+                          seconds=config['目标秒'], log=log, export=False)
+            item = {'状态':'参考包已完成', '批次':str(batch), '计费尝试':0}
+            state[checksum] = item
+            persist()
+            try:
+                from PIL import Image, ImageOps
+                pack = batch/s.PACK
+                local = dict(cloud)
+                if cloud.get('graphFile'):
+                    graph = (mapping_path.parent/cloud['graphFile']).resolve()
+                    shutil.copy2(graph, pack/'自动工作流.json')
+                    local['graphFile'] = f'{s.PACK}/自动工作流.json'
+                bindings = []
+                duration, _ = s.probe(source)
+                for index, binding in enumerate(cloud['inputs']):
+                    binding = dict(binding)
+                    role = binding.pop('autoSource', None)
+                    interval = binding.pop('relativeRange', [0., 1.])
+                    crop = binding.pop('crop', None)
+                    if role == 'product':
+                        dest = pack/f'自动产品_{index}.png'
+                        shutil.copy2(product, dest)
+                        binding['file'] = dest.relative_to(batch).as_posix()
+                    elif role == 'grid':
+                        grid = Image.new('RGB', (1920,1080), 'black')
+                        for frame_index in range(12):
+                            at = duration*(interval[0]+(interval[1]-interval[0])*(frame_index+.5)/12)
+                            still = pack/f'自动抽帧_{index}_{frame_index}.jpg'
+                            s.frame(source, at, still)
+                            with Image.open(still) as image:
+                                if crop:
+                                    w,h=image.size
+                                    image=image.crop(tuple(round(v*(w if j%2==0 else h)) for j,v in enumerate(crop)))
+                                tile=ImageOps.contain(image,(480,360))
+                                grid.paste(tile,((frame_index%4)*480+(480-tile.width)//2,
+                                                 (frame_index//4)*360+(360-tile.height)//2))
+                        dest=pack/f'自动宫格_{index}.png'
+                        grid.save(dest)
+                        binding['file']=dest.relative_to(batch).as_posix()
+                    elif role == 'prompt':
+                        prompt=(mapping_path.parent/binding['textFile']).read_text('utf-8')
+                        dest=pack/'自动提交提示词.txt'
+                        s.write(dest,prompt)
+                        binding['textFile']=dest.relative_to(batch).as_posix()
+                    elif 'file' in binding:
+                        src=(mapping_path.parent/binding['file']).resolve()
+                        dest=pack/f'固定参考_{index}{src.suffix}'
+                        shutil.copy2(src,dest)
+                        binding['file']=dest.relative_to(batch).as_posix()
+                    bindings.append(binding)
+                local['inputs']=bindings
+                s.save(batch/'runninghub.local.json',local)
+                item['状态']='提交待核对'
+                item['计费尝试']=1
+                persist()
+                code=request('submit',batch)
+                if (batch/'RunningHub任务.json').exists():
+                    item['状态']='已提交'
+                elif code:
+                    item['状态']='提交失败'
+                persist()
+            except Exception as error:
+                item['状态']='处理失败'
+                item['错误']=str(error).replace(key,'[redacted]')
+                persist()
+                log('自动处理失败：'+item['错误'])
+        stop.wait(2)
