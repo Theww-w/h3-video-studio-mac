@@ -80,7 +80,19 @@ def submit(batch, config, host, key, record):
         nodes.append((str(node_id),field,kind,value))
     if not any(kind=='file' for _,_,kind,_ in nodes):
         raise ValueError('请绑定至少一份参考文件对应的加载节点。')
-    check_workflow(config,host,key,nodes)
+    graph=None
+    if config.get('graphFile'):
+        graph_path=(batch/config['graphFile']).resolve()
+        if not graph_path.is_relative_to(batch) or not graph_path.is_file():
+            raise ValueError('批次内找不到保存的工作流。')
+        graph=json.loads(graph_path.read_text('utf-8'))
+        for node,field,_,_ in nodes:
+            if field not in graph.get(node,{}).get('inputs',{}):
+                raise ValueError(f'保存的工作流缺少 {node}:{field}。')
+        if str(config['outputNode']) not in graph:
+            raise ValueError('保存的工作流缺少输出节点。')
+    else:
+        check_workflow(config,host,key,nodes)
     bindings=[]
     for node,field,kind,value in nodes:
         if kind=='file':
@@ -92,6 +104,12 @@ def submit(batch, config, host, key, record):
     with record.open('x',encoding='utf-8') as f:
         json.dump({'状态':'已发起提交，待获取 ID','workflowId':config['workflowId'],'host':host},f,ensure_ascii=False)
     request={'apiKey':key,'workflowId':config['workflowId'],'nodeInfoList':bindings}
+    if graph is not None:
+        for binding in bindings:
+            graph[binding['nodeId']]['inputs'][binding['fieldName']]=binding['fieldValue']
+        request.pop('nodeInfoList')
+        request['workflow']=json.dumps(graph,ensure_ascii=False)
+        (batch/'已提交工作流.json').write_text(json.dumps(graph,ensure_ascii=False,indent=2),encoding='utf-8')
     if config.get('instanceType'):
         request['instanceType']=config['instanceType']
     response=post(host,key,'create',request)
