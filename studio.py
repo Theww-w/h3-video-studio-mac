@@ -754,6 +754,8 @@ def gui():
     label(queue_footer,'双击任务查看该批次文件',12,muted).pack(side='left')
     summary=label(queue_footer,'',12,muted)
     summary.pack(side='right')
+    cost_status=label(main,'费用记录读取中…',13,muted)
+    cost_status.pack(anchor='w',pady=(12,0))
     def refresh_queue():
         try:
             config_file=HOME/'自动工作.local.json'
@@ -779,6 +781,16 @@ def gui():
                 if identity not in current:
                     queue.delete(identity)
                     queue_paths.pop(identity,None)
+            from costs import summary as cost_summary
+            rates_file=HOME/'费用设置.local.json'
+            rates=read(rates_file) if rates_file.is_file() else {}
+            batches={Path(item['批次']) for item in items.values()}
+            batches.update(path.parent for path in HOME.rglob('费用') if path.is_dir())
+            cost=cost_summary(batches,rates)
+            note='（估算，含待核对项目）' if cost['待核对'] else '（按配置单价估算）'
+            rh_amount='待折算' if cost['RunningHub待核对'] and not cost['RunningHub元'] else f"¥{cost['RunningHub元']:.4f}"
+            ds_amount='待核对' if cost['DeepSeek待核对'] and not cost['DeepSeek元'] else f"¥{cost['DeepSeek元']:.4f}"
+            cost_status.config(text=f"RunningHub {cost['积分']} 积分 / {rh_amount}   ·   DeepSeek {cost['tokens']} 已记录 tokens / {ds_amount}   ·   已知合计 ¥{cost['合计元']:.4f} {note}")
             used=sum(item.get('计费尝试',0) for item in items.values())
             summary.config(text=f"已提交 {used} 条   ·   同时 {config.get('同时任务数',1)} 条")
         except (OSError,ValueError,KeyError):
@@ -1082,6 +1094,37 @@ def gui():
             except Exception as error:
                 win.after(0,completed,None,str(error))
         threading.Thread(target=work,daemon=True).start()
+
+    def cost_settings():
+        from decimal import Decimal, InvalidOperation
+        path=HOME/'费用设置.local.json'
+        config=read(path) if path.is_file() else {}
+        form=tk.Toplevel(win)
+        form.title('费用统计设置')
+        form.configure(bg=base,padx=24,pady=20)
+        label(form,'按你的账单单价折算人民币',18,ink,True).pack(anchor='w',pady=(0,12))
+        values={}
+        for name in ['RunningHub每积分元','DeepSeek缓存输入每百万元','DeepSeek输入每百万元','DeepSeek输出每百万元']:
+            label(form,name,13,muted).pack(anchor='w',pady=(8,4))
+            variable=tk.StringVar(value=str(config.get(name,'')))
+            ttk.Entry(form,textvariable=variable,font=font(14)).pack(fill='x')
+            values[name]=variable
+        label(form,'留空表示待核对。历史未记录的 DeepSeek 用量无法补算。',12,muted).pack(anchor='w',pady=(14,0))
+        def apply():
+            try:
+                data={}
+                for name,variable in values.items():
+                    value=variable.get().strip()
+                    if value:
+                        number=Decimal(value)
+                        if not number.is_finite() or number<0:
+                            raise ValueError('单价须为非负数字。')
+                    data[name]=value
+                save(path,data)
+                form.destroy()
+            except (InvalidOperation,ValueError,OSError):
+                mb.showerror('费用设置','请填非负数字或留空。',parent=form)
+        ttk.Button(form,text='保存单价',command=apply,style='Go.TButton').pack(anchor='e',pady=(18,0))
 
     def automatic_settings():
         path=HOME/'自动工作.local.json'
@@ -1426,7 +1469,7 @@ def gui():
                 mb.showerror('DeepSeek',str(err),parent=win)
         def work():
             try:
-                result=generate_dialogue(key,data['原口播'],brief)
+                result=generate_dialogue(key,data['原口播'],brief,usage_dir=parent/'费用')
                 win.after(0,done,result,None)
             except Exception as error:
                 win.after(0,done,None,str(error))
@@ -1484,6 +1527,7 @@ def gui():
     button(bar,'评分并拼接',lambda:start('mix'),'Soft',12).pack(side='right')
     button(bar,'只做参考包',lambda:start('pack'),'Soft',11).pack(side='right',padx=10)
     button(bar,'运行样片',lambda:start('demo'),'Plain').pack(side='left')
+    button(utility,'费用统计',cost_settings,'Dark').pack(side='left',padx=(8,0))
     button(utility,'生成设置',automatic_settings,'Dark').pack(side='left',padx=(8,0))
     button(input_buttons,'上传本地视频',lambda:pick(0),'Go',16).pack(side='left',padx=(0,12))
     button(input_buttons,'粘贴视频链接',download,'Soft',16).pack(side='left',padx=(0,12))
