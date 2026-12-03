@@ -42,6 +42,12 @@ def watch(home, config, stop, log):
         temp.replace(state_path)
 
     while not stop.is_set():
+        if state_path.is_file():
+            saved=s.read(state_path)
+            for checksum,item in state.items():
+                if item.get('DeepSeek状态')=='失败' and checksum in saved and 'DeepSeek状态' not in saved[checksum]:
+                    item.pop('DeepSeek状态',None)
+                    item.pop('DeepSeek错误',None)
         if time.monotonic() >= next_poll:
             next_poll = time.monotonic()+20
             for item in state.values():
