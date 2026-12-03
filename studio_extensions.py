@@ -2,6 +2,7 @@
 import json
 import os
 import re
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -99,3 +100,30 @@ def generate_dialogue(key, original, brief):
     except (KeyError, IndexError, TypeError, json.JSONDecodeError):
         raise ValueError('DeepSeek 响应格式异常。') from None
     return dialogue.strip()
+
+
+
+def enqueue_download(source, root, url):
+    import hashlib
+    import shutil
+    import uuid
+    source=Path(source)
+    destination=Path(root)/'对标视频'
+    destination.mkdir(parents=True,exist_ok=True)
+    with source.open('rb') as stream:
+        checksum=hashlib.file_digest(stream,'sha256').hexdigest()
+    target=destination/(checksum[:16]+source.suffix.lower())
+    if not target.exists():
+        temporary=destination/(uuid.uuid4().hex+'.part')
+        try:
+            shutil.copy2(source,temporary)
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
+    metadata=target.with_suffix(target.suffix+'.source.json')
+    # Strip signed query parameters from saved source information.
+    from urllib.parse import urlsplit,urlunsplit
+    parsed=urlsplit(url)
+    clean=urlunsplit((parsed.scheme,parsed.netloc,parsed.path,'',''))
+    metadata.write_text(json.dumps({'来源':clean,'sha256':checksum},ensure_ascii=False,indent=2),encoding='utf-8')
+    return target
