@@ -24,7 +24,7 @@ def post(host, key, action, fields, path=None):
         payload+=path.read_bytes()+f'\r\n--{boundary}--\r\n'.encode()
         content_type=f'multipart/form-data; boundary={boundary}'
     route=action if action.startswith('/') else f'/task/openapi/{action}'
-    stage={'/api/openapi/getJsonApiFormat':'核对云端工作流','upload':'上传参考图','create':'提交生成','outputs':'查询任务','/openapi/v2/query':'查询用量'}[action]
+    stage={'/api/openapi/getJsonApiFormat':'核对云端工作流','upload':'上传参考图','create':'提交生成','outputs':'查询任务','cancel':'取消任务','/openapi/v2/query':'查询用量'}[action]
     request=Request(f'https://{host}{route}',payload,
                     {'Authorization':f'Bearer {key}','Content-Type':content_type})
     try:
@@ -61,6 +61,11 @@ def check_workflow(config,host,key,nodes):
         raise ValueError(f'云端工作流缺少输出节点 {config["outputNode"]}。')
 
 def submit(batch, config, host, key, record):
+    def check_cancel():
+        path=Path(config.get('cancelFile',str(batch/'取消请求.json')))
+        if path.is_file():
+            raise ValueError('任务已请求取消，停止上传和提交。')
+    check_cancel()
     nodes=[]
     overrides=config['inputs']
     for item in overrides:
@@ -95,12 +100,14 @@ def submit(batch, config, host, key, record):
         check_workflow(config,host,key,nodes)
     bindings=[]
     for node,field,kind,value in nodes:
+        check_cancel()
         if kind=='file':
             try:
                 value=okay(post(host,key,'upload',{'apiKey':key,'fileType':'input'},value))['fileName']
             except ValueError as error:
                 raise ValueError(f'参考图节点 {node} 上传失败。{error}') from None
         bindings.append({'nodeId':node,'fieldName':field,'fieldValue':value})
+    check_cancel()
     with record.open('x',encoding='utf-8') as f:
         json.dump({'状态':'已发起提交，待获取 ID','workflowId':config['workflowId'],'host':host},f,ensure_ascii=False)
     request={'apiKey':key,'workflowId':config['workflowId'],'nodeInfoList':bindings}
@@ -112,6 +119,7 @@ def submit(batch, config, host, key, record):
         (batch/'已提交工作流.json').write_text(json.dumps(graph,ensure_ascii=False,indent=2),encoding='utf-8')
     if config.get('instanceType'):
         request['instanceType']=config['instanceType']
+    check_cancel()
     response=post(host,key,'create',request)
     if response.get('code')!=0 and not (response.get('data') or {}).get('taskId'):
         # A response with an explicit rejection can be corrected and retried.
