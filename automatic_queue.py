@@ -158,7 +158,7 @@ def watch(home, config, stop, log):
             if marker(root,checksum).is_file() and checksum not in state:
                 state[checksum]={'状态':'已取消','批次':'','计费尝试':0,'DeepSeek状态':'已取消','源文件':str(source)}
                 persist()
-            if checksum in state and state[checksum]['状态']!='等待处理':
+            if checksum in state and state[checksum]['状态'] not in ('等待处理','待完善模板'):
                 continue
             if checksum not in state:
                 state[checksum]={'状态':'等待处理','批次':'','源文件':str(source),'计费尝试':0,'创建时间':time.time()}
@@ -167,12 +167,27 @@ def watch(home, config, stop, log):
             if active>=max(1,min(3,int(config.get('同时任务数',1)))):
                 continue
             item=state[checksum]
+            latest=s.read(home/'自动工作.local.json')
+            product=Path(latest.get('产品合图',str(product)))
+            cloud=s.read(mapping_path)
+            template_file=latest.get('固定模板配置')
+            rendered=None
+            if template_file:
+                from locked_template import render
+                try:
+                    rendered=render(template_file)
+                except ValueError as error:
+                    item['状态']='待完善模板'
+                    item['错误']=str(error)
+                    persist()
+                    log(str(error))
+                    continue
             item['状态']='准备素材'
             item['开始时间']=time.time()
             persist()
             try:
                 batch = s.run(config['产品'], config['平台'], str(source), source, [product], [],
-                              seconds=config['目标秒'], log=log, export=False)
+                              seconds=config['目标秒'], old=rendered or '', log=log, export=False)
             except Exception as error:
                 item.update({'状态':'处理失败','错误':str(error),'完成时间':time.time()})
                 persist()
@@ -184,6 +199,10 @@ def watch(home, config, stop, log):
             try:
                 from PIL import Image, ImageOps
                 pack = batch/s.PACK
+                if template_file:
+                    template_config=s.read(Path(template_file))
+                    s.save(pack/'固定模板变量快照.json',template_config)
+                    shutil.copy2(Path(template_file).parent/template_config['文件'],pack/'固定模板原文.txt')
                 local = dict(cloud)
                 if cloud.get('graphFile'):
                     graph = (mapping_path.parent/cloud['graphFile']).resolve()
@@ -208,16 +227,21 @@ def watch(home, config, stop, log):
                         dest = pack/f'自动产品_{index}.png'
                         shutil.copy2(product, dest)
                         binding['file'] = dest.relative_to(batch).as_posix()
+                    elif role == 'logo':
+                        src=Path(latest.get('Logo细节图',''))
+                        if not src.is_file():
+                            raise ValueError('请在产品与Logo设置选择 Logo 细节图。')
+                        dest=pack/f'自动Logo_{index}{src.suffix}'
+                        shutil.copy2(src,dest)
+                        binding['file']=dest.relative_to(batch).as_posix()
                     elif role == 'grid':
                         grid = Image.new('RGB', (1920,1080), 'black')
                         for frame_index in range(12):
                             at = duration*(interval[0]+(interval[1]-interval[0])*(frame_index+.5)/12)
                             still = pack/f'自动抽帧_{index}_{frame_index}.jpg'
-                            s.frame(source, at, still)
+                            s.reference_frame(source, at, still)
                             with Image.open(still) as image:
-                                if crop:
-                                    w,h=image.size
-                                    image=image.crop(tuple(round(v*(w if j%2==0 else h)) for j,v in enumerate(crop)))
+
                                 tile=ImageOps.contain(image,(480,360))
                                 grid.paste(tile,((frame_index%4)*480+(480-tile.width)//2,
                                                  (frame_index//4)*360+(360-tile.height)//2))
@@ -225,7 +249,7 @@ def watch(home, config, stop, log):
                         grid.save(dest)
                         binding['file']=dest.relative_to(batch).as_posix()
                     elif role == 'prompt':
-                        prompt=(mapping_path.parent/binding['textFile']).read_text('utf-8')
+                        prompt=rendered if rendered is not None else (mapping_path.parent/binding['textFile']).read_text('utf-8')
                         dest=pack/'自动提交提示词.txt'
                         s.write(dest,prompt)
                         binding['textFile']=dest.relative_to(batch).as_posix()
