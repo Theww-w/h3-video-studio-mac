@@ -262,12 +262,14 @@ def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,
     save(pack/'图序.json',info['图片映射'])
     log('正在制作对标 12 宫格…')
     from studio_extensions import action_grid
-    selection_file=parent/'剪菜区间.json'
+    selection_file=parent/'重点动作区间.json'
+    if not selection_file.is_file():
+        selection_file=parent/'剪菜区间.json'
     selection=read(selection_file) if selection_file.is_file() else {}
     ranges=selection.get('区间',[]) if selection.get('视频SHA256')==digest(ref) else []
     grid_parts,method=action_grid(reference_frames,cuts,length,ranges)
     info['宫格抽帧方式']=method
-    info['剪菜区间']=ranges
+    info['重点动作区间']=ranges
     grid=Image.new('RGB',(1920,1080),'#15191e')
     grid_times=[]
     for i,(start,end) in enumerate(grid_parts):
@@ -1173,9 +1175,9 @@ def gui():
         from studio_extensions import parse_ranges
         p,t=[v.get().strip() for v in fields[:2]]
         if not p or not t or not paths[0]:
-            return mb.showerror('剪菜过程','先填产品、平台并选择对标视频。')
+            return mb.showerror('宫格抽帧','先填产品、平台并选择对标视频。')
         source=Path(paths[0][0])
-        value=simpledialog.askstring('剪菜过程','填写完整剪菜动作起止秒，例如 3.2-6.8, 9-12。留空恢复自动动作候选。',parent=win)
+        value=simpledialog.askstring('宫格抽帧','填写产品重点动作的起止秒，例如 3.2-6.8, 9-12。留空恢复自动动作候选。',parent=win)
         if value is None:
             return
         try:
@@ -1183,10 +1185,10 @@ def gui():
             ranges=parse_ranges(value,duration)
             parent=scope(p,t)
             parent.mkdir(parents=True,exist_ok=True)
-            save(parent/'剪菜区间.json',{'视频SHA256':digest(source),'区间':ranges})
-            mb.showinfo('剪菜过程','已保存。12 宫格优先覆盖指定动作的开始、接触、闭合及结束，保留场景帧。',parent=win)
+            save(parent/'重点动作区间.json',{'视频SHA256':digest(source),'区间':ranges})
+            mb.showinfo('宫格抽帧','已保存。12 宫格优先覆盖指定动作的开始、进行及结束，保留场景帧。',parent=win)
         except (ValueError,RuntimeError,OSError) as error:
-            mb.showerror('剪菜过程',str(error),parent=win)
+            mb.showerror('宫格抽帧',str(error),parent=win)
 
     def deepseek_dialog():
         from studio_extensions import generate_dialogue
@@ -1279,7 +1281,7 @@ def gui():
             subprocess.run(['/usr/bin/open',str(ROOT)],check=True)
         else:
             os.startfile(ROOT)
-    button(tools,'剪菜过程',action_dialog,'Dark').pack(side='left',padx=4)
+    button(tools,'宫格抽帧',action_dialog,'Dark').pack(side='left',padx=4)
     button(tools,'DeepSeek',deepseek_dialog,'Dark').pack(side='left',padx=4)
     button(tools,'固定模板',fixed_template_dialog,'Dark').pack(side='left',padx=4)
     button(utility,'历史批次',open_history,'Dark').pack(side='left')
