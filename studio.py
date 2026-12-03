@@ -1101,11 +1101,25 @@ def gui():
             secret=simpledialog.askstring('DeepSeek 自动优化','输入 DeepSeek API 密钥，保存到本机钥匙串。生成片下载后自动优化口播稿。',show='*',parent=form)
             if not secret:
                 return
+            try:
+                from studio_extensions import validate_deepseek_key
+                secret=validate_deepseek_key(secret)
+            except ValueError as error:
+                return mb.showerror('DeepSeek',str(error),parent=form)
             result=subprocess.run(['/usr/bin/security','add-generic-password','-U','-s','H3Studio.DeepSeek','-a',os.environ.get('USER','user'),'-w',secret],capture_output=True)
             if result.returncode:
                 mb.showerror('DeepSeek','钥匙串保存失败。',parent=form)
             else:
-                mb.showinfo('DeepSeek','已保存，之后自动优化。',parent=form)
+                current=read(path) if path.is_file() else {}
+                queue_path=Path(current.get('素材目录',str(HOME)))/'自动队列.json'
+                if queue_path.is_file():
+                    queue=read(queue_path)
+                    for item in queue.values():
+                        if item.get('DeepSeek状态')=='失败':
+                            item.pop('DeepSeek状态',None)
+                            item.pop('DeepSeek错误',None)
+                    save(queue_path,queue)
+                mb.showinfo('DeepSeek','密钥验证通过并已保存。失败的优化将自动重试。',parent=form)
         ttk.Button(form,text='配置 DeepSeek 密钥',command=configure_deepseek,style='Soft.TButton').pack(anchor='w',pady=(16,0))
         ttk.Button(form,text='保存设置',command=apply,style='Go.TButton').pack(anchor='e',pady=(20,0))
 
