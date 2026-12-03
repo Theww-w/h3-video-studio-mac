@@ -1014,6 +1014,34 @@ def gui():
                 win.after(0,finish)
         threading.Thread(target=work,daemon=True).start()
 
+    def automatic_settings():
+        path=HOME/'自动工作.local.json'
+        config=read(path) if path.is_file() else {}
+        form=tk.Toplevel(win)
+        form.title('批量生成设置')
+        form.configure(bg=base,padx=24,pady=20)
+        label(form,'批量生成',22,ink,True).pack(anchor='w',pady=(0,16))
+        variables=[]
+        for title,value in [('同时运行任务数（1–3）',config.get('同时任务数',1)),
+                            ('累计提交上限（包括已经提交的任务）',config.get('自动提交上限',0))]:
+            label(form,title,14,muted).pack(anchor='w',pady=(8,4))
+            variable=tk.StringVar(value=str(value))
+            ttk.Entry(form,textvariable=variable,font=font(16)).pack(fill='x')
+            variables.append(variable)
+        def apply():
+            try:
+                parallel,total=[int(v.get()) for v in variables]
+                if not 1<=parallel<=3 or not 0<=total<=1000:
+                    raise ValueError('同时任务数为 1–3，累计上限为 0–1000。')
+                current=read(path) if path.is_file() else {}
+                current.update({'同时任务数':parallel,'自动提交上限':total})
+                save(path,current)
+                form.destroy()
+                status.config(text=f'批量设置已保存：同时 {parallel} 条，累计上限 {total} 条。')
+            except (ValueError,OSError) as error:
+                mb.showerror('批量设置',str(error),parent=form)
+        ttk.Button(form,text='保存设置',command=apply,style='Go.TButton').pack(anchor='e',pady=(20,0))
+
     def automatic_work():
         nonlocal monitor_stop
         if monitor_stop and not monitor_stop.is_set():
@@ -1363,6 +1391,7 @@ def gui():
     button(bar,'评分并拼接',lambda:start('mix'),'Soft',12).pack(side='right')
     button(bar,'只做参考包',lambda:start('pack'),'Soft',11).pack(side='right',padx=10)
     button(bar,'运行样片',lambda:start('demo'),'Plain').pack(side='left')
+    button(production,'批量设置',automatic_settings,'Dark').pack(side='left',padx=(8,0))
     auto_button=button(bar,'自动工作',automatic_work,'Go')
     auto_button.pack(side='left',padx=(8,0))
     watch_button=button(bar,'批量监听',batch_watch,'Go')
