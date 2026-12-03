@@ -138,7 +138,8 @@ def watch(home, config, stop, log):
         if settings.is_file():
             latest=s.read(settings)
             config['同时任务数']=latest.get('同时任务数',1)
-        for source in sorted(videos.glob('*')):
+        from regeneration import candidates
+        for source,requested_id in candidates(root):
             if stop.is_set():
                 break
             if source.suffix.lower() not in ('.mp4', '.mov', '.mkv', '.webm') or not source.is_file():
@@ -149,7 +150,7 @@ def watch(home, config, stop, log):
             snapshots[source] = signature
             if previous != signature:
                 continue
-            checksum = s.digest(source)
+            checksum = requested_id or s.digest(source)
             if marker(root,checksum).is_file() and checksum not in state:
                 state[checksum]={'状态':'已取消','批次':'','计费尝试':0,'DeepSeek状态':'已取消','源文件':str(source)}
                 persist()
@@ -158,8 +159,14 @@ def watch(home, config, stop, log):
             active=sum(item['状态'] in ('已提交','提交待核对','取消中','取消待核对') for item in state.values())
             if active>=max(1,min(3,int(config.get('同时任务数',1)))):
                 break
-            batch = s.run(config['产品'], config['平台'], str(source), source, [product], [],
-                          seconds=config['目标秒'], log=log, export=False)
+            try:
+                batch = s.run(config['产品'], config['平台'], str(source), source, [product], [],
+                              seconds=config['目标秒'], log=log, export=False)
+            except Exception as error:
+                state[checksum]={'状态':'处理失败','批次':'','源文件':str(source),'计费尝试':0,'错误':str(error)}
+                persist()
+                log('参考包处理失败：'+str(error))
+                continue
             item = {'状态':'参考包已完成', '批次':str(batch), '计费尝试':0, '源文件':str(source)}
             state[checksum] = item
             persist()
@@ -169,7 +176,15 @@ def watch(home, config, stop, log):
                 local = dict(cloud)
                 if cloud.get('graphFile'):
                     graph = (mapping_path.parent/cloud['graphFile']).resolve()
-                    shutil.copy2(graph, pack/'自动工作流.json')
+                    if requested_id:
+                        import secrets
+                        workflow=s.read(graph)
+                        for node in workflow.values():
+                            if 'noise_seed' in node.get('inputs',{}):
+                                node['inputs']['noise_seed']=secrets.randbits(48)
+                        s.save(pack/'自动工作流.json',workflow)
+                    else:
+                        shutil.copy2(graph, pack/'自动工作流.json')
                     local['graphFile'] = f'{s.PACK}/自动工作流.json'
                 bindings = []
                 duration, _ = s.probe(source)
