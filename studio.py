@@ -735,11 +735,20 @@ def gui():
     style.configure('Queue.Treeview',background='#10271f',fieldbackground='#10271f',
                     foreground=ink,rowheight=44,font=font(13),borderwidth=0)
     style.configure('Queue.Treeview.Heading',background=pale,foreground=muted,font=font(12,True),padding=10)
-    queue=ttk.Treeview(main,columns=('video','generation','deepseek'),show='headings',style='Queue.Treeview',height=6)
-    for column,title,width in [('video','对标视频',380),('generation','视频生成',170),('deepseek','提示词优化',170)]:
+    queue_area=panel(main,base)
+    queue_area.pack(fill='both',expand=True)
+    queue_area.rowconfigure(0,weight=1)
+    queue_area.columnconfigure(0,weight=1)
+    queue=ttk.Treeview(queue_area,columns=('video','generation','elapsed','deepseek'),show='headings',style='Queue.Treeview',height=6)
+    for column,title,width in [('video','对标视频',340),('generation','视频生成',160),('elapsed','任务用时',140),('deepseek','提示词优化',170)]:
         queue.heading(column,text=title)
-        queue.column(column,width=width,anchor='w')
-    queue.pack(fill='both',expand=True)
+        queue.column(column,width=width,minwidth=120,anchor='w')
+    queue.grid(row=0,column=0,sticky='nsew')
+    vertical_scroll=ttk.Scrollbar(queue_area,orient='vertical',command=queue.yview)
+    vertical_scroll.grid(row=0,column=1,sticky='ns')
+    horizontal_scroll=ttk.Scrollbar(queue_area,orient='horizontal',command=queue.xview)
+    horizontal_scroll.grid(row=1,column=0,sticky='ew')
+    queue.configure(yscrollcommand=vertical_scroll.set,xscrollcommand=horizontal_scroll.set)
     queue_paths={}
     def open_selected(event=None):
         selection=queue.selection()
@@ -773,7 +782,8 @@ def gui():
                 data=read(metadata) if metadata.is_file() else {}
                 source=item.get('源文件') or data.get('来源及许可',folder.name)
                 source=Path(source).name
-                values=(source,item.get('状态','等待处理'),item.get('DeepSeek状态','等待视频完成'))
+                from task_timing import elapsed
+                values=(source,item.get('状态','等待处理'),elapsed(item),item.get('DeepSeek状态','等待视频完成'))
                 if queue.exists(identity):
                     queue.item(identity,values=values)
                 else:
@@ -796,7 +806,7 @@ def gui():
             summary.config(text=f"已提交 {used} 条   ·   同时 {config.get('同时任务数',1)} 条")
         except (OSError,ValueError,KeyError):
             summary.config(text='任务记录读取中…')
-        win.after(2000,refresh_queue)
+        win.after(1000,refresh_queue)
     win.after(0,refresh_queue)
     toolbar=panel(advanced,base)
     toolbar.pack(fill='x',padx=30,pady=(20,0))
