@@ -102,7 +102,7 @@ def watch(home, config, stop, log):
                 # Mark before the paid API call so interruptions require review.
                 item['DeepSeek状态']='请求已发起'
                 persist()
-                revised=optimize_spoken_prompt(template,secret)
+                revised=optimize_spoken_prompt(template,secret,usage_dir=batch/'费用')
                 s.write(batch/s.PACK/'DeepSeek下一版提示词.txt',revised)
                 item['DeepSeek状态']='已完成'
                 log('DeepSeek 下一版提示词已保存，动作场景文字保持锁定。')
