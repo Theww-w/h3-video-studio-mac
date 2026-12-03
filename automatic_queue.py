@@ -52,13 +52,34 @@ def watch(home, config, stop, log):
                 if not task.exists() or not s.read(task).get('taskId'):
                     item['状态'] = '提交待核对'
                     continue
-                request('resume', batch)
+                code=request('resume', batch)
+                if code:
+                    # outputs API reports terminal failure as 805, while 804/813 are pending.
+                    # Ask the status endpoint to distinguish network errors from failure.
+                    from urllib.request import Request, urlopen
+                    payload=json.dumps({'taskId':s.read(task)['taskId']}).encode()
+                    query=Request('https://'+cloud.get('host','www.runninghub.cn')+'/openapi/v2/query',
+                                  payload,{'Authorization':'Bearer '+key,'Content-Type':'application/json'})
+                    try:
+                        with urlopen(query,timeout=30) as response:
+                            status=json.load(response)
+                        if status.get('status') in ('FAILED','CANCELLED','CANCELED'):
+                            item['状态']='云端失败'
+                            item['错误']=status.get('errorCode','')
+                    except (OSError,ValueError):
+                        pass
                 task_id = s.read(task)['taskId']
                 if (batch/s.CLIP/f'RunningHub_{task_id}.mp4').exists():
                     item['状态'] = '已下载'
                     s.log_runninghub_review(batch, log)
                 persist()
 
+        # Reload limits while listening, so settings apply without restarting jobs.
+        settings=home/'自动工作.local.json'
+        if settings.is_file():
+            latest=s.read(settings)
+            config['自动提交上限']=latest.get('自动提交上限',0)
+            config['同时任务数']=latest.get('同时任务数',1)
         for source in sorted(videos.glob('*')):
             if stop.is_set():
                 break
@@ -73,6 +94,9 @@ def watch(home, config, stop, log):
             checksum = s.digest(source)
             if checksum in state:
                 continue
+            active=sum(item['状态'] in ('已提交','提交待核对') for item in state.values())
+            if active>=max(1,min(3,int(config.get('同时任务数',1)))):
+                break
             # Budget counts attempts across restarts, including ambiguous submissions.
             used = sum(item.get('计费尝试', 0) for item in state.values())
             if used >= config.get('自动提交上限', 0):
