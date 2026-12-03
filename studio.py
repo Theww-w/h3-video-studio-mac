@@ -1691,6 +1691,19 @@ def gui():
     document_button=button(input_buttons,'导入链接文档',import_link_document,'Soft',16)
     document_button.pack(side='left')
     button(input_area,'提示词规范',template_variables_dialog,'Plain').pack(anchor='w',pady=(12,0))
+    def preview_selected():
+        selected=queue.selection()
+        if len(selected)!=1 or selected[0] not in queue_paths:
+            return mb.showinfo('预览成片','请选择一条已生成的任务。',parent=win)
+        try:
+            from video_preview import build
+            page,info=build(queue_paths[selected[0]],command)
+            webbrowser.open(page.as_uri())
+            status.config(text='成片预览已打开 · '+info)
+        except (OSError,ValueError,RuntimeError,KeyError,StopIteration) as error:
+            message=str(error) if isinstance(error,(ValueError,RuntimeError)) else '无法读取成片，请检查任务是否下载完成。'
+            mb.showinfo('预览成片',message,parent=win)
+
     def open_comparison():
         selection=queue.selection()
         if not selection or selection[0] not in queue_paths:
@@ -1701,6 +1714,7 @@ def gui():
             log_runninghub_review(folder,lambda message:status.config(text=message))
         if path.is_file():
             webbrowser.open(path.as_uri())
+    button(queue_footer,'预览成片',preview_selected,'Soft').pack(side='left',padx=(12,0))
     button(queue_footer,'查看成片对比',open_comparison,'Plain').pack(side='left',padx=(12,0))
     button(controls,'重新生成',regenerate_selected,'Soft').pack(side='left',padx=(0,8))
     button(queue_footer,'删除任务及文件',delete_selected_task,'Plain').pack(side='left',padx=(8,0))
