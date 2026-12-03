@@ -41,6 +41,11 @@ def probe(path):
 def frame(path,t,target):
     ff('-ss',str(t),'-i',path,'-frames:v','1','-vf',"scale='min(1280,iw)':-2",'-q:v','2',target)
     if not target.exists(): raise ValueError('取帧失败 '+path.name)
+def reference_frame(path,t,target):
+    from reference_cleaning import reference_frame as clean
+    return clean(path,t,target,frame)
+
+
 def scan(path,duration):
     frames=np.frombuffer(ff('-i',path,'-an','-vf','fps=4,scale=160:160','-pix_fmt','rgb24','-f','rawvideo','-'),np.uint8).reshape(-1,160,160,3)
     if not len(frames): raise ValueError('视频过短')
@@ -256,7 +261,7 @@ def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,
     shots=[]
     for i,(a,b) in enumerate(cuts,1):
         p=folder/'预览'/f'ref_{i}.jpg'
-        frame(ref,(a+b)/2,p)
+        reference_frame(ref,(a+b)/2,p)
         v=label(p,f'对标 {a:.2f}–{b:.2f} 秒，中点帧')
         shots.append((a/length*seconds,b/length*seconds,v))
     save(pack/'图序.json',info['图片映射'])
@@ -276,17 +281,11 @@ def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,
         # Use actual frames even when short segments fall between source frames.
         at=max(0,min((start+end)/2,length-.1))
         still=folder/'预览'/f'grid_{i+1:02}.jpg'
-        frame(ref,at,still)
+        reference_frame(ref,at,still)
         with Image.open(still) as im:
             tile=ImageOps.contain(im,(480,360))
             grid.paste(tile,((i%4)*480+(480-tile.width)//2,(i//4)*360+(360-tile.height)//2))
         grid_times.append({'格':i+1,'视频秒':round(at,3)})
-    draw=ImageDraw.Draw(grid)
-    for item in grid_times:
-        index=item['格']-1
-        x,y=(index%4)*480,(index//4)*360
-        draw.rectangle((x,y,x+180,y+24),fill='black')
-        draw.text((x+8,y+5),f"{item['格']:02}  {item['视频秒']:.2f}s",fill='white')
     grid.save(pack/'对标12宫格.jpg',quality=94)
     save(pack/'12宫格时间.json',grid_times)
     write(pack/'初版.txt',prompt(len(pics),shots,seconds,rules,[]))
@@ -433,6 +432,17 @@ def review_runninghub_download(batch, log=print):
 
 
 def log_runninghub_review(batch, log):
+    try:
+        from video_comparison import build
+        info=read(batch/'记录.json')
+        refs=[batch/name for name in info['原片'] if Path(name).parts[0]==REF]
+        task=read(batch/'RunningHub任务.json')['taskId']
+        generated=batch/CLIP/f'RunningHub_{task}.mp4'
+        if refs and generated.is_file():
+            build(batch,refs[0],generated)
+        log('原片与生成片对比页面已保存。')
+    except (ValueError,OSError,KeyError) as error:
+        log('对比页面准备失败：'+str(error))
     try:
         result = review_runninghub_download(batch, log)
         if result:
@@ -1106,6 +1116,85 @@ def gui():
                 win.after(0,completed,None,str(error))
         threading.Thread(target=work,daemon=True).start()
 
+    def product_logo_settings():
+        config_path=HOME/'自动工作.local.json'
+        config=read(config_path) if config_path.is_file() else {}
+        products=fd.askopenfilenames(title='选择产品图：一张三视合图或三张单图',filetypes=[('产品图','*.png *.jpg *.jpeg *.webp')],parent=win)
+        if not products:
+            return
+        if len(products) not in (1,3):
+            return mb.showerror('产品与Logo','请选择一张合图或三张单图。',parent=win)
+        logo=fd.askopenfilename(title='选择 Logo 原图或高清细节图',filetypes=[('Logo细节','*.png *.jpg *.jpeg *.webp')],parent=win)
+        if not logo:
+            return
+        try:
+            import uuid
+            assets=HOME/'产品档案'/uuid.uuid4().hex
+            assets.mkdir(parents=True)
+            copies=[]
+            tiles=[]
+            for index,name in enumerate(products):
+                path=assets/f'产品_{index+1}.png'
+                with Image.open(name) as image:
+                    image=ImageOps.exif_transpose(image).convert('RGB')
+                    image.save(path)
+                    tiles.append(ImageOps.contain(image,(768,768)))
+                copies.append(str(path))
+            sheet=Image.new('RGB',(len(tiles)*768,768),'white')
+            for index,tile in enumerate(tiles):
+                sheet.paste(tile,(index*768+(768-tile.width)//2,(768-tile.height)//2))
+            combined=assets/'产品参考合图.png'
+            sheet.save(combined)
+            logo_path=assets/('Logo细节'+Path(logo).suffix.lower())
+            shutil.copy2(logo,logo_path)
+            config.update({'产品图片':copies,'产品合图':str(combined),'Logo细节图':str(logo_path)})
+            save(config_path,config)
+            input_hint.config(text='产品图与 Logo 已更新，新批次自动使用。')
+            status.config(text='产品图和 Logo 已保存，已提交任务继续使用原素材。')
+        except (OSError,ValueError) as error:
+            mb.showerror('产品与Logo',str(error),parent=win)
+
+    def template_variables_dialog():
+        import re
+        config_path=HOME/'自动工作.local.json'
+        config=read(config_path)
+        path=Path(config['固定模板配置'])
+        data=read(path)
+        template=(path.parent/data['文件']).read_text('utf-8')
+        tokens=list(dict.fromkeys(re.findall(r'【[^】]+】',template)))
+        form=tk.Toplevel(win)
+        form.title('固定模板 · 填写变量')
+        form.geometry('700x650')
+        form.configure(bg=base)
+        label(form,'动作、镜头和 Logo 位置已锁定',18,ink,True).pack(anchor='w',padx=22,pady=16)
+        shell=panel(form,base)
+        shell.pack(fill='both',expand=True,padx=20)
+        canvas=tk.Canvas(shell,bg=base,highlightthickness=0)
+        scrollbar=ttk.Scrollbar(shell,orient='vertical',command=canvas.yview)
+        scrollbar.pack(side='right',fill='y')
+        canvas.pack(side='left',fill='both',expand=True)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        body=panel(canvas,base)
+        window=canvas.create_window((0,0),window=body,anchor='nw')
+        body.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')))
+        canvas.bind('<Configure>',lambda e:canvas.itemconfigure(window,width=e.width))
+        variables={}
+        for token in tokens:
+            label(body,token.strip('【】'),13,muted).pack(anchor='w',pady=(10,4))
+            value=tk.StringVar(value=data.get('变量',{}).get(token,''))
+            ttk.Entry(body,textvariable=value,font=font(14)).pack(fill='x',padx=(0,12))
+            variables[token]=value
+        def apply():
+            from locked_template import render
+            updated=dict(data,变量={key:value.get().strip() for key,value in variables.items()})
+            missing=[key for key,value in updated['变量'].items() if not value]
+            if missing:
+                return mb.showerror('模板变量','请填写：'+'、'.join(missing),parent=form)
+            save(path,updated)
+            status.config(text='固定模板变量已保存，原文保持锁定。')
+            form.destroy()
+        ttk.Button(form,text='保存变量',command=apply,style='Go.TButton').pack(anchor='e',padx=22,pady=18)
+
     def regenerate_selected():
         selection=queue.selection()
         if len(selection)!=1:
@@ -1262,6 +1351,8 @@ def gui():
         # Prefer explicitly named product folders. Root images are a fallback.
         images=sorted(p for p in root.rglob('*') if p.is_file() and p.suffix.lower() in image_types
                       and any(word in str(p.relative_to(root)).lower() for word in ('产品','三视','product')))
+        if config.get('产品图片'):
+            images=[Path(path) for path in config['产品图片']]
         if not images:
             images=sorted(p for p in root.iterdir() if p.is_file() and p.suffix.lower() in image_types)
         if not images:
@@ -1585,7 +1676,8 @@ def gui():
             os.startfile(ROOT)
     button(tools,'宫格抽帧',action_dialog,'Dark').pack(side='left',padx=4)
     button(tools,'DeepSeek',deepseek_dialog,'Dark').pack(side='left',padx=4)
-    button(tools,'固定模板',fixed_template_dialog,'Dark').pack(side='left',padx=4)
+    button(tools,'固定模板',template_variables_dialog,'Dark').pack(side='left',padx=4)
+    button(utility,'产品与Logo',product_logo_settings,'Dark').pack(side='left',padx=(0,8))
     button(utility,'打开结果',open_history,'Dark').pack(side='left')
     button(production,'确认规则',reuse,'Dark').pack(side='left',padx=8)
     button(production,'RunningHub',runninghub_dialog,'Dark').pack(side='left')
@@ -1599,6 +1691,18 @@ def gui():
     button(input_buttons,'粘贴视频链接',download,'Soft',16).pack(side='left',padx=(0,12))
     document_button=button(input_buttons,'导入链接文档',import_link_document,'Soft',16)
     document_button.pack(side='left')
+    button(input_area,'填写模板变量',template_variables_dialog,'Plain').pack(anchor='w',pady=(12,0))
+    def open_comparison():
+        selection=queue.selection()
+        if not selection or selection[0] not in queue_paths:
+            return mb.showinfo('成片对比','先选择一条已生成的任务。',parent=win)
+        folder=queue_paths[selection[0]]
+        path=folder/'原片生成片对比.html'
+        if not path.is_file():
+            log_runninghub_review(folder,lambda message:status.config(text=message))
+        if path.is_file():
+            webbrowser.open(path.as_uri())
+    button(queue_footer,'查看成片对比',open_comparison,'Plain').pack(side='left',padx=(12,0))
     button(controls,'重新生成',regenerate_selected,'Soft').pack(side='left',padx=(0,8))
     button(controls,'取消选中',lambda:cancel_jobs(False),'Soft').pack(side='left',padx=(0,8))
     button(controls,'取消全部',lambda:cancel_jobs(True),'Soft').pack(side='left',padx=(0,8))
