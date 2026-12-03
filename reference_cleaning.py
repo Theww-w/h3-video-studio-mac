@@ -57,4 +57,9 @@ def reference_frame(video, at, target, extract):
         except (ValueError,subprocess.SubprocessError) as error:
             errors.append(str(error))
             candidate.unlink(missing_ok=True)
-    raise ValueError(errors[-1] if errors else '无法取得无字幕参考帧。')
+    from web_repair import resolve
+    result=resolve(video,at,target,extract,boxes)
+    journal=target.parent/'字幕处理记录.json'
+    history=json.loads(journal.read_text()) if journal.exists() else []
+    history.append(dict(result,输出帧=target.name))
+    journal.write_text(json.dumps(history,ensure_ascii=False,indent=2),encoding='utf-8')

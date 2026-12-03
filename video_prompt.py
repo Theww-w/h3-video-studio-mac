@@ -52,9 +52,9 @@ def source_prompt(guide, evidence, images, duration, key, usage_dir, brand='小�
             output=io.BytesIO()
             image.save(output,format='JPEG',quality=80)
         content.append({'type':'image_url','image_url':{'url':'data:image/jpeg;base64,'+base64.b64encode(output.getvalue()).decode()}})
-    instruction='''根据本条原视频的宫格、时间映射、字幕OCR和本机语音识别，重新编写这条视频专属的H3分镜。模板只提供产品、Logo和物理动作规范，不沿用示例食材、固定镜头数量或时间分配。不得编造观察结果；字幕OCR可能含背景文字，语音也可能识别错字，结合证据纠正，不把装饰文字当口播。完整保留原口播含义与顺序，品牌改为小顽意；没有可靠口播证据时voiceover留空，不冒充转录。每个食材只剪一次，剪断后才落下，产品和Logo以图片为准。输出JSON对象，字段background为原片背景描述，summary为本条概述，shots为连续时间顺序数组，每项仅含start、end（秒）、visual（英文画面描述）、voiceover（中文台词）。第一镜start为0，前后衔接，最后end等于目标秒。禁止占位符、字幕、宫格画面和额外重复切剪。必须按宫格时间映射定位原片镜头，不把每张宫格直接当作一个顺序镜头。口播提到鱼虾海鲜时画面必须为鱼虾；提到鸡脚或鸡爪时必须为鸡脚，只剪软皮连接处，不换成鸡腿肉。口播提到哪种食材，visual必须明确写同种食材的英文名。若原片画面与口播冲突，以口播食材对应画面为准，同时保留背景和镜头节奏。纠正明显语音错字，例如“薅羊毛”语境用“不薅”，不要误写“不要”。最后单独保留一秒静态收尾，最后一镜start=目标秒-1、end=目标秒、voiceover为空，所有台词此前读完。'''
+    instruction='''根据本条原视频的宫格、时间映射、字幕OCR和本机语音识别，重新编写这条视频专属的H3分镜。模板只提供产品、Logo和物理动作规范，不沿用示例食材、固定镜头数量或时间分配。不得编造观察结果；字幕OCR可能含背景文字，语音也可能识别错字，结合证据纠正，不把装饰文字当口播。口播只根据原视频字幕OCR整理，按字幕出现顺序去重，保留原台词、品牌和含义，不增删卖点或润色。语音识别仅辅助辨认OCR错字，不能补出字幕里没有的句子。字幕不足或无法可靠辨认时voiceover留空，不编造台词。Logo仅保留参考，不安排额外特写、动作或镜头时间，不为Logo牺牲原片动作。每个食材只剪一次，剪断后才落下，产品和Logo以图片为准。输出JSON对象，字段background为原片背景描述，summary为本条概述，shots为连续时间顺序数组，每项仅含start、end（秒）、visual（英文画面描述）、voiceover（中文台词）。第一镜start为0，前后衔接，最后end等于目标秒。禁止占位符、字幕、宫格画面和额外重复切剪。必须按宫格时间映射定位原片镜头，不把每张宫格直接当作一个顺序镜头。口播提到鱼虾海鲜时画面必须为鱼虾；提到鸡脚或鸡爪时必须为鸡脚，只剪软皮连接处，不换成鸡腿肉。口播提到哪种食材，visual必须明确写同种食材的英文名。一句口播同时包含鱼虾和鸡脚时，必须拆成相邻两个镜头，第一镜只读鱼虾海鲜部分并展示鱼虾，第二镜读鸡脚部分并展示鸡脚，不允许一镜同时读两种食材。若原片画面与口播冲突，以口播食材对应画面为准，同时保留背景和镜头节奏。纠正明显语音错字，例如“薅羊毛”语境用“不薅”，不要误写“不要”。按原视频字幕时间安排口播，保留结尾完整字幕，不强制留一秒无声而删掉原台词。'''
     body={'model':os.environ.get('DEEPSEEK_VISION_MODEL','deepseek-flash'),
-          'thinking':{'type':'disabled'},'max_tokens':8000,'response_format':{'type':'json_object'},
+          'thinking':{'type':'disabled'},'max_tokens':16000,'response_format':{'type':'json_object'},
           'messages':[{'role':'system','content':instruction},{'role':'user','content':content}]}
     request=Request('https://api.deepseek.com/chat/completions',json.dumps(body).encode(),
                     {'Authorization':'Bearer '+key,'Content-Type':'application/json'})
@@ -75,8 +75,6 @@ def source_prompt(guide, evidence, images, duration, key, usage_dir, brand='小�
                 raise ValueError('专属提示词内容格式异常。')
             previous=end
         if abs(previous-duration)>.05:raise ValueError('专属提示词没有覆盖目标时长。')
-        if shots[-1]['voiceover'].strip() or abs(float(shots[-1]['start'])-(duration-1))>.05:
-            raise ValueError('专属提示词未保留最后一秒安静收尾。')
         foods=[(r'鱼虾|海鲜',r'fish|shrimp|seafood'),(r'鸡脚|鸡爪',r'chicken (?:foot|feet)|claw'),
                (r'葱',r'scallion|spring onion|green onion'),(r'菜花|西兰花',r'cauliflower|broccoli')]
         for shot in shots:
@@ -85,12 +83,8 @@ def source_prompt(guide, evidence, images, duration, key, usage_dir, brand='小�
                     raise ValueError('食材口播与分镜不一致，已暂停提交：'+shot['voiceover'])
 
         if '【' in json.dumps(plan,ensure_ascii=False):raise ValueError('专属提示词仍含占位符。')
-        if brand and not any(brand in shot['voiceover'] for shot in shots):
-            first=next((shot for shot in shots if shot['voiceover'].strip()),None)
-            if first:
-                first['voiceover']=brand+'，'+first['voiceover']
-                plan['品牌校正']='已按产品设置补入品牌'
         identity=guide.split('summary:')[0].strip()
+        identity+='\nLogo is a secondary reference only. Preserve normal product geometry and source actions; do not add logo holds or enforce exact glyph reproduction.'
         physical=guide.split('Physical action rules:',1)[1].split('overall_soundscape:',1)[0].strip()
         background=str(plan['background']);summary=str(plan['summary'])
         lines=[]
@@ -108,3 +102,15 @@ def source_prompt(guide, evidence, images, duration, key, usage_dir, brand='小�
         raise ValueError('DeepSeek 视频专属提示词请求超时或网络失败。') from None
     except (KeyError,IndexError,TypeError,json.JSONDecodeError):
         raise ValueError('DeepSeek 视频专属提示词格式异常，未提交生成。') from None
+
+
+def source_prompt_with_repair(guide,evidence,images,duration,key,usage_dir,brand='小顽意'):
+    try:
+        return source_prompt(guide,evidence,images,duration,key,usage_dir,brand)
+    except ValueError as error:
+        if not any(text in str(error) for text in ('食材口播','时间轴','收尾','目标时长','生成不完整')):
+            raise
+        repaired=dict(evidence)
+        repaired['校验错误']=str(error)
+        repaired['纠错要求']='鱼虾和鸡脚拆成两个镜头，分别读对应短句。不要一镜读完整句。保留原视频结尾字幕台词。'
+        return source_prompt(guide,repaired,images,duration,key,usage_dir,brand)

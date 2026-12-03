@@ -220,8 +220,8 @@ def load_fixed_prompt(parent):
 def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,old='',task='',log=print,long_video=False,export=True,on_batch=None):
     if not all([product,platform,source,ref]) or len(views) not in (1,3):
         raise ValueError('请填写产品、平台、来源，选 1 条对标和 1 张三视合图或 3 张单图。')
-    if not (15<=seconds<=30 and limit>0 and 0<threshold<=100):
-        raise ValueError('目标时长 15–30 秒，条数至少 1，门槛 1–100。')
+    if not (1<=seconds<=300 and limit>0 and 0<threshold<=100):
+        raise ValueError('目标时长1–300秒，条数至少1，门槛1–100。')
     parent=scope(product,platform)
     fixed_prompt=load_fixed_prompt(parent)
     if fixed_prompt is not None:
@@ -669,7 +669,10 @@ def gui():
     import tkinter as tk
     from tkinter import ttk, filedialog as fd, messagebox as mb, simpledialog
     win=tk.Tk()
-    win.title('H3  ·  本地视频工作站')
+    win.title('小顽意')
+    win.tk.call('tk','appname','小顽意')
+    from mac_app_icon import apply
+    apply(HOME/'app-icon.png')
     ink,muted,cyan,pale,base,line='#eef3ff','#b1c8bc','#83f4a0','#1c4237','#0a1510','#365c50'
     win.configure(bg=base)
     style=ttk.Style(win)
@@ -722,7 +725,7 @@ def gui():
         return b
     head=panel(win,base,padx=0,pady=0)
     head.pack(fill='x',padx=30,pady=(26,0))
-    label(head,'H3 视频工作站',28,ink,True).pack(side='left')
+    label(head,'小顽意',28,ink,True).pack(side='left')
     utility=panel(head,base)
     utility.pack(side='right',anchor='center')
     style.configure('TNotebook',background=base,borderwidth=0)
@@ -733,7 +736,6 @@ def gui():
     main=panel(notebook,base,padx=20,pady=20)
     advanced=panel(notebook,base)
     notebook.add(main,text='自动制作')
-    notebook.add(advanced,text='模板与手动工具')
     label(main,'导入对标视频',23,ink,True).pack(anchor='w')
     inputs_shell,input_area=rounded_panel(main,padx=20,pady=20)
     inputs_shell.pack(fill='x',pady=(16,20))
@@ -754,7 +756,7 @@ def gui():
     queue_area.rowconfigure(0,weight=1)
     queue_area.columnconfigure(0,weight=1)
     queue=ttk.Treeview(queue_area,columns=('video','generation','elapsed','deepseek'),show='headings',style='Queue.Treeview',height=6)
-    for column,title,width in [('video','对标视频',340),('generation','视频生成',160),('elapsed','任务用时',140),('deepseek','提示词优化',170)]:
+    for column,title,width in [('video','对标视频',340),('generation','任务状态',180),('elapsed','任务用时',140),('deepseek','提示词优化',170)]:
         queue.heading(column,text=title)
         queue.column(column,width=width,minwidth=120,anchor='w')
     queue.grid(row=0,column=0,sticky='nsew')
@@ -772,14 +774,28 @@ def gui():
         if folder:
             subprocess.Popen(['/usr/bin/open',str(folder)])
     queue.bind('<Double-1>',open_selected)
-    queue_footer=panel(main,base)
-    queue_footer.pack(fill='x',pady=(12,0))
+    footer_shell=panel(main,base)
+    footer_shell.pack(fill='x',pady=(12,0))
+    footer_canvas=tk.Canvas(footer_shell,bg=base,highlightthickness=0,height=46)
+    footer_canvas.pack(fill='x')
+    footer_scroll=ttk.Scrollbar(footer_shell,orient='horizontal',command=footer_canvas.xview)
+    footer_scroll.pack(fill='x')
+    footer_canvas.configure(xscrollcommand=footer_scroll.set)
+    queue_footer=panel(footer_canvas,base)
+    footer_canvas.create_window((0,0),window=queue_footer,anchor='nw')
+    queue_footer.bind('<Configure>',lambda event:footer_canvas.configure(scrollregion=footer_canvas.bbox('all')))
     label(queue_footer,'双击任务查看该批次文件',12,muted).pack(side='left')
     summary=label(queue_footer,'',12,muted)
     summary.pack(side='right')
     cost_status=label(main,'费用记录读取中…',13,muted)
     cost_status.pack(anchor='w',pady=(12,0))
     def refresh_queue():
+        wake=HOME/'唤醒窗口.signal'
+        if wake.exists():
+            wake.unlink(missing_ok=True)
+            win.deiconify()
+            win.lift()
+            win.focus_force()
         try:
             config_file=HOME/'自动工作.local.json'
             config=read(config_file) if config_file.is_file() else {}
@@ -797,7 +813,9 @@ def gui():
                 source=item.get('源文件') or data.get('来源及许可',folder.name)
                 source=Path(source).name
                 from task_timing import elapsed
-                values=(source,item.get('状态','等待处理'),elapsed(item),item.get('DeepSeek状态','等待视频完成'))
+                review_file=folder/'提示词验收.json'
+                prompt_state=read(review_file).get('状态') if review_file.is_file() else item.get('DeepSeek状态','等待视频完成')
+                values=(source,item.get('状态','等待处理'),elapsed(item),prompt_state)
                 if queue.exists(identity):
                     queue.item(identity,values=values)
                 else:
@@ -868,6 +886,62 @@ def gui():
         s=paths[i][0].name
         if len(s)>14:s=s[:9]+'…'+s[-4:]
         names[i].config(text=(f'{len(files)} 个 · ' if len(files)>1 else '')+s,fg=cyan)
+
+    def upload_local_videos():
+        form=tk.Toplevel(win)
+        form.title('上传本地视频')
+        form.configure(bg=base,padx=24,pady=24)
+        label(form,'选择视频来源',20,ink,True).pack(anchor='w',pady=(0,16))
+        def choose(folder):
+            form.destroy()
+            if folder:
+                directory=fd.askdirectory(title='选择视频文件夹，将包含子文件夹里的视频',parent=win)
+                if not directory:
+                    return
+                from studio_extensions import collect_video_files
+                files=collect_video_files(directory)
+            else:
+                files=list(map(Path,fd.askopenfilenames(title='选择一个或多个视频',filetypes=[('视频','*.mp4 *.mov *.mkv *.webm *.m4v *.avi')],parent=win)))
+            if not files:
+                return mb.showinfo('上传视频','未找到视频文件。',parent=win)
+            config_path=HOME/'自动工作.local.json'
+            config=read(config_path) if config_path.is_file() else {}
+            if not config.get('素材目录'):
+                return mb.showerror('上传视频','请先设置自动工作目录。',parent=win)
+            upload_button.configure(state='disabled')
+            status.config(text=f'正在导入 {len(files)} 条视频…')
+            def done(count,failed,first):
+                upload_button.configure(state='normal')
+                if first:
+                    setfiles(0,[first])
+                status.config(text=f'已入队 {count} 条，失败 {failed} 条。相同视频自动去重。')
+                if count and (monitor_stop is None or monitor_stop.is_set()):
+                    automatic_work()
+            def work():
+                from studio_extensions import enqueue_download
+                count=failed=0
+                first=None
+                for index,source in enumerate(files,1):
+                    win.after(0,lambda i=index:status.config(text=f'正在导入视频 {i}/{len(files)}…'))
+                    try:
+                        probe(source)
+                        # Normalize uncommon containers to a supported input suffix.
+                        if source.suffix.lower() in ('.avi','.m4v'):
+                            temporary=HOME/'自动素材'/('导入_'+hashlib.sha256(str(source).encode()).hexdigest()[:16]+'.mp4')
+                            temporary.parent.mkdir(exist_ok=True)
+                            ff('-i',source,'-c:v','libx264','-c:a','aac','-y',temporary)
+                            target=enqueue_download(temporary,Path(config['素材目录']),source.as_uri())
+                            temporary.unlink(missing_ok=True)
+                        else:
+                            target=enqueue_download(source,Path(config['素材目录']),source.as_uri())
+                        count+=1
+                        first=first or target
+                    except (OSError,ValueError,RuntimeError):
+                        failed+=1
+                win.after(0,done,count,failed,first)
+            threading.Thread(target=work,daemon=True).start()
+        ttk.Button(form,text='选择视频文件夹',command=lambda:choose(True),style='Go.TButton').pack(fill='x',pady=6)
+        ttk.Button(form,text='选择一个或多个视频',command=lambda:choose(False),style='Soft.TButton').pack(fill='x',pady=6)
 
     def pick(i):
         types=['*.mp4 *.mov *.mkv *.webm','*.png *.jpg *.jpeg *.webp','*.mp4 *.mov *.mkv *.webm','*.txt']
@@ -1686,19 +1760,148 @@ def gui():
     button(bar,'运行样片',lambda:start('demo'),'Plain').pack(side='left')
     button(utility,'费用统计',cost_settings,'Dark').pack(side='left',padx=(8,0))
     button(utility,'生成设置',automatic_settings,'Dark').pack(side='left',padx=(8,0))
-    button(input_buttons,'上传本地视频',lambda:pick(0),'Go',16).pack(side='left',padx=(0,12))
+    upload_button=button(input_buttons,'上传本地视频',upload_local_videos,'Go',16)
+    upload_button.pack(side='left',padx=(0,12))
     button(input_buttons,'粘贴视频链接',download,'Soft',16).pack(side='left',padx=(0,12))
     document_button=button(input_buttons,'导入链接文档',import_link_document,'Soft',16)
     document_button.pack(side='left')
     button(input_area,'提示词规范',template_variables_dialog,'Plain').pack(anchor='w',pady=(12,0))
+    def review_prompt(good,batch_override=None):
+        selected=queue.selection()
+        if batch_override is None and (len(selected)!=1 or selected[0] not in queue_paths):
+            return mb.showinfo('提示词验收','先选择一条已完成的任务。',parent=win)
+        batch=batch_override or queue_paths[selected[0]]
+        task=batch/'RunningHub任务.json'
+        if not task.is_file() or not (batch/CLIP/f"RunningHub_{read(task).get('taskId','')}.mp4").is_file():
+            return mb.showinfo('提示词验收','先等成片下载完成，再观看并验收。',parent=win)
+        if good:
+            try:
+                from prompt_review import accept
+                folder=accept(HOME,batch)
+                status.config(text='已固定本轮实际提交的提示词：'+str(folder.name))
+            except (OSError,ValueError,KeyError,StopIteration) as error:
+                mb.showerror('固定提示词',str(error),parent=win)
+            return
+        audit_feedback=''
+        latest_audit=batch/'AI检查最新.json'
+        if latest_audit.is_file():
+            try:
+                audit=read(Path(read(latest_audit)['数据']))
+                audit_feedback='；'.join(f"{issue['start']}–{issue['end']}秒：{issue['problem']}。建议：{issue['suggestion']}" for issue in audit.get('issues',[]) if issue.get('confidence') in ('high','medium'))
+            except (OSError,ValueError,KeyError):
+                pass
+        feedback=simpledialog.askstring('继续优化','填写具体问题和时间点，例如 6 秒食材先掉落、刀刃后闭合。会调用 DeepSeek 修改提示词并自动提交 RunningHub 复测，产生新的生成费用。',initialvalue=audit_feedback,parent=win)
+        if not feedback:
+            return
+        key=os.environ.get('DEEPSEEK_API_KEY','')
+        if not key:
+            result=subprocess.run(['/usr/bin/security','find-generic-password','-s','H3Studio.DeepSeek','-a',os.environ.get('USER','user'),'-w'],capture_output=True,text=True)
+            key=result.stdout.strip() if result.returncode==0 else ''
+        if not key:
+            return mb.showerror('继续优化','请先在生成设置配置 DeepSeek 密钥。',parent=win)
+
+        status.config(text='DeepSeek 正在根据你的问题修改下一版提示词…')
+        def done(path,error):
+
+            if error:
+                mb.showerror('继续优化',error,parent=win)
+            else:
+                try:
+                    from regeneration import enqueue
+                    config=read(HOME/'自动工作.local.json')
+                    root=Path(config['素材目录'])
+                    state=read(root/'自动队列.json')
+                    parent_id=next(identity for identity,item in state.items() if item.get('批次') and Path(item['批次']).resolve()==batch.resolve())
+                    info=read(batch/'记录.json')
+                    source=next(batch/name for name in info['原片'] if Path(name).parts[0]==REF)
+                    job,created=enqueue(root,parent_id,source,state,prompt_file=path)
+                    status.config(text='优化稿已加入 RunningHub 复测队列。' if created else '已有复测任务，等待完成。')
+                    if monitor_stop is None or monitor_stop.is_set():
+                        automatic_work()
+                except (OSError,ValueError,StopIteration,KeyError) as error:
+                    mb.showerror('复测入队失败',str(error),parent=win)
+        def work():
+            try:
+                from prompt_review import revise
+                path=revise(batch,feedback,key)
+                win.after(0,done,path,None)
+            except Exception as error:
+                win.after(0,done,None,str(error))
+        threading.Thread(target=work,daemon=True).start()
+
+    def show_audit_opinions(batch):
+        latest=read(batch/'AI检查最新.json')
+        report=read(Path(latest['数据']))
+        form=tk.Toplevel(win)
+        form.title('AI优化意见 · 确认后再生成')
+        form.geometry('780x650')
+        form.configure(bg=base)
+        label(form,'先查看问题与修改建议',22,ink,True).pack(anchor='w',padx=20,pady=16)
+        shell=panel(form,base)
+        shell.pack(fill='both',expand=True,padx=20)
+        text=tk.Text(shell,wrap='word',bg=base,fg=ink,font=font(14),padx=14,pady=14)
+        scroll=ttk.Scrollbar(shell,orient='vertical',command=text.yview)
+        scroll.pack(side='right',fill='y')
+        text.pack(fill='both',expand=True)
+        text.configure(yscrollcommand=scroll.set)
+        lines=[str(report.get('summary','')),'']
+        for issue in report.get('issues',[]):
+            lines.append(f"{issue['start']}–{issue['end']}秒 [{issue.get('confidence','')}]\n问题：{issue['problem']}\n证据：{issue['evidence']}\n建议：{issue['suggestion']}\n")
+        lines.append('检查依据是采样画面，声音未检查，完整动作需复核。')
+        text.insert('1.0','\n'.join(lines))
+        text.configure(state='disabled')
+        bar=panel(form,base)
+        bar.pack(fill='x',padx=20,pady=16)
+        def proceed():
+            form.destroy()
+            review_prompt(False,batch)
+        ttk.Button(bar,text='采用意见 · 编辑后优化生成',command=proceed,style='Go.TButton').pack(side='right')
+        ttk.Button(bar,text='暂不生成',command=form.destroy,style='Soft.TButton').pack(side='right',padx=12)
+
+    def audit_selected(regenerate=False):
+        selected=queue.selection()
+        if len(selected)!=1 or selected[0] not in queue_paths:
+            return mb.showinfo('AI检查成片','先选择一条已完成任务。',parent=win)
+        batch=queue_paths[selected[0]]
+        key=os.environ.get('DEEPSEEK_API_KEY','')
+        if not key:
+            credential=subprocess.run(['/usr/bin/security','find-generic-password','-s','H3Studio.DeepSeek','-a',os.environ.get('USER','user'),'-w'],capture_output=True,text=True)
+            key=credential.stdout.strip() if credential.returncode==0 else ''
+        if not key:
+            return mb.showerror('AI检查成片','请先在生成设置配置 DeepSeek 密钥。',parent=win)
+        audit_retry_button.configure(state='disabled')
+        status.config(text='AI正在比较原片和生成片的连续采样画面…')
+        def done(path,error,job=None,message=None):
+            audit_retry_button.configure(state='normal')
+            if error:
+                status.config(text='AI检查未完成')
+                mb.showerror('AI检查成片',error,parent=win)
+            else:
+                status.config(text=message or 'AI检查报告已保存，包含时间点和优化建议。')
+                if job and (monitor_stop is None or monitor_stop.is_set()):
+                    automatic_work()
+                webbrowser.open(path.as_uri())
+                show_audit_opinions(batch)
+        def work():
+            try:
+                from video_audit import inspect
+                report=inspect(batch,key)
+                win.after(0,done,report,None)
+            except Exception as error:
+                win.after(0,done,None,str(error))
+        threading.Thread(target=work,daemon=True).start()
+
     def preview_selected():
         selected=queue.selection()
         if len(selected)!=1 or selected[0] not in queue_paths:
             return mb.showinfo('预览成片','请选择一条已生成的任务。',parent=win)
         try:
-            from video_preview import build
-            page,info=build(queue_paths[selected[0]],command)
-            webbrowser.open(page.as_uri())
+            from video_preview import open_review
+            batch=queue_paths[selected[0]]
+            server,info=open_review(batch,command,
+                lambda:win.after(0,review_prompt,True,batch),
+                lambda:win.after(0,review_prompt,False,batch))
+            preview_servers.append(server)
             status.config(text='成片预览已打开 · '+info)
         except (OSError,ValueError,RuntimeError,KeyError,StopIteration) as error:
             message=str(error) if isinstance(error,(ValueError,RuntimeError)) else '无法读取成片，请检查任务是否下载完成。'
@@ -1714,7 +1917,10 @@ def gui():
             log_runninghub_review(folder,lambda message:status.config(text=message))
         if path.is_file():
             webbrowser.open(path.as_uri())
+    preview_servers=[]
     button(queue_footer,'预览成片',preview_selected,'Soft').pack(side='left',padx=(12,0))
+    audit_retry_button=button(queue_footer,'AI检查与优化意见',audit_selected,'Soft')
+    audit_retry_button.pack(side='left',padx=(10,0))
     button(queue_footer,'查看成片对比',open_comparison,'Plain').pack(side='left',padx=(12,0))
     button(controls,'重新生成',regenerate_selected,'Soft').pack(side='left',padx=(0,8))
     button(queue_footer,'删除任务及文件',delete_selected_task,'Plain').pack(side='left',padx=(8,0))
@@ -1732,12 +1938,12 @@ def gui():
     if '--layout-test' in sys.argv:
         def check_layout():
             win.update_idletasks()
-            for widget in (input_buttons,queue,queue_footer,status_row):
+            for widget in (input_buttons,queue,footer_shell,status_row):
                 assert widget.winfo_width()>100
                 assert widget.winfo_rootx()>=win.winfo_rootx()
                 assert widget.winfo_rootx()+widget.winfo_width()<=win.winfo_rootx()+win.winfo_width()
-            assert notebook.index('end')==2
-            print('PASS main import actions, task table, footer bounds and two workflow tabs',flush=True)
+            assert notebook.index('end')==1
+            print('PASS main import actions, task table, footer bounds and automatic-only navigation',flush=True)
             win.destroy()
         win.after(500,check_layout)
     elif '--ui-test' in sys.argv: win.after(350,win.destroy)

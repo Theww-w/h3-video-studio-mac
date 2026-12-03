@@ -199,3 +199,11 @@ def validate_deepseek_key(key):
     except (URLError,TimeoutError):
         raise ValueError('无法连接 DeepSeek 验证密钥，请检查网络。') from None
     return key
+
+
+def collect_video_files(folder):
+    folder=Path(folder)
+    supported={'.mp4','.mov','.mkv','.webm','.m4v','.avi'}
+    return sorted(path for path in folder.rglob('*') if path.is_file()
+                  and not path.is_symlink() and path.suffix.lower() in supported
+                  and not any(part.startswith('.') for part in path.relative_to(folder).parts))

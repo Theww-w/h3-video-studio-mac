@@ -74,6 +74,13 @@ def watch(home, config, stop, log):
 
         if state_path.is_file():
             saved=s.read(state_path)
+            for checksum,record in saved.items():
+                if checksum not in state:
+                    state[checksum]=record
+                elif state[checksum].get('状态')=='处理失败' and record.get('状态')=='已提交':
+                    task=Path(record.get('批次',''))/'RunningHub任务.json'
+                    if task.is_file() and s.read(task).get('taskId'):
+                        state[checksum]=record
             for checksum,item in state.items():
                 if item.get('DeepSeek状态')=='失败' and checksum in saved and 'DeepSeek状态' not in saved[checksum]:
                     item.pop('DeepSeek状态',None)
@@ -109,6 +116,7 @@ def watch(home, config, stop, log):
                 if (batch/s.CLIP/f'RunningHub_{task_id}.mp4').exists():
                     item['状态'] = '已下载'
                     item.setdefault('完成时间',time.time())
+                    persist()
                     s.log_runninghub_review(batch, log)
                 persist()
 
@@ -174,7 +182,7 @@ def watch(home, config, stop, log):
             if marker(root,checksum).is_file() and checksum not in state:
                 state[checksum]={'状态':'已取消','批次':'','计费尝试':0,'DeepSeek状态':'已取消','源文件':str(source)}
                 persist()
-            if checksum in state and state[checksum]['状态'] not in ('等待处理','待完善模板','待DeepSeek密钥'):
+            if checksum in state and state[checksum]['状态'] not in ('等待处理','待完善模板','待DeepSeek密钥','等待网页修复'):
                 continue
             if checksum not in state:
                 state[checksum]={'状态':'等待处理','批次':'','源文件':str(source),'计费尝试':0,'创建时间':time.time()}
@@ -183,14 +191,32 @@ def watch(home, config, stop, log):
             if active>=max(1,min(3,int(config.get('同时任务数',1)))):
                 continue
             item=state[checksum]
+            if item['状态']=='等待网页修复':
+                waiting=Path(item.get('网页修复目录',''))
+                if not any((waiting/name).is_file() for name in ('修复完成.png','修复完成.jpg','修复完成.jpeg','修复完成.webp')):
+                    continue
+                signature=[(p.name,p.stat().st_size,p.stat().st_mtime_ns) for p in waiting.glob('修复完成.*')]
+                if item.get('已检查修复版本')==[list(row) for row in signature]:
+                    continue
+                item['已检查修复版本']=[list(row) for row in signature]
             latest=s.read(home/'自动工作.local.json')
             product=Path(latest.get('产品合图',str(product)))
             cloud=s.read(mapping_path)
             template_file=latest.get('固定模板配置')
+            target_seconds=round(s.probe(source)[0]*24)/24
+            if not 1<=target_seconds<=300:
+                item.update({'状态':'处理失败','错误':'参考视频时长需在1–300秒之间。'})
+                persist()
+                continue
             rendered=None
             guide=None
             prompt_key=''
-            if template_file:
+            revision=None
+            if requested_id:
+                revision=s.read(root/'重新生成请求'/f'{requested_id}.json').get('指定提示词')
+            if revision:
+                rendered=Path(revision).read_text('utf-8')
+            if template_file and not revision:
                 template_config=s.read(Path(template_file))
                 guide=(Path(template_file).parent/template_config['文件']).read_text('utf-8')
                 import hashlib
@@ -215,9 +241,12 @@ def watch(home, config, stop, log):
                 persist()
             try:
                 batch = s.run(config['产品'], config['平台'], str(source), source, [product], [],
-                              seconds=config['目标秒'], old=rendered or '', log=log, export=False,on_batch=batch_ready)
+                              seconds=target_seconds, old=rendered or '', log=log, export=False,on_batch=batch_ready)
             except Exception as error:
-                item.update({'状态':'处理失败','错误':str(error),'完成时间':time.time()})
+                if str(error).startswith('等待网页修复：'):
+                    item.update({'状态':'等待网页修复','网页修复目录':str(error).split('：',1)[1],'错误':str(error)})
+                else:
+                    item.update({'状态':'处理失败','错误':str(error),'完成时间':time.time()})
                 persist()
                 log('参考包处理失败：'+str(error))
                 continue
@@ -243,6 +272,13 @@ def watch(home, config, stop, log):
                         s.save(pack/'自动工作流.json',workflow)
                     else:
                         shutil.copy2(graph, pack/'自动工作流.json')
+                    workflow=s.read(pack/'自动工作流.json')
+                    duration_nodes=cloud.get('durationNodes',['27'])
+                    for node in duration_nodes:
+                        if node not in workflow or 'value' not in workflow[node].get('inputs',{}):
+                            raise ValueError('工作流缺少配置的时长节点，请核对 durationNodes。')
+                        workflow[node]['inputs']['value']=target_seconds
+                    s.save(pack/'自动工作流.json',workflow)
                     local['graphFile'] = f'{s.PACK}/自动工作流.json'
                 bindings = []
                 duration, _ = s.probe(source)
@@ -298,7 +334,7 @@ def watch(home, config, stop, log):
                         if guide is not None and rendered is None:
                             if marker(root,checksum).is_file():
                                 raise ValueError('已请求取消，停止编写提示词。')
-                            from video_prompt import local_transcripts,source_prompt
+                            from video_prompt import local_transcripts,source_prompt_with_repair
                             item['状态']='DeepSeek编写提示词'
                             item['提示词状态']='分析原视频'
                             persist()
@@ -307,8 +343,8 @@ def watch(home, config, stop, log):
                             evidence['动作宫格时间']=s.read(pack/'自动宫格时间.json') if (pack/'自动宫格时间.json').is_file() else []
                             item['提示词状态']='请求已发起'
                             persist()
-                            rendered,plan=source_prompt(guide,evidence,[batch/b['file'] for b in bindings if 'file' in b],
-                                                       config['目标秒'],prompt_key,batch/'费用',brand=latest.get('品牌','小顽意'))
+                            rendered,plan=source_prompt_with_repair(guide,evidence,[batch/b['file'] for b in bindings if 'file' in b],
+                                                       target_seconds,prompt_key,batch/'费用',brand=latest.get('品牌','小顽意'))
                             s.write(pack/'本视频专属提示词.txt',rendered)
                             s.save(pack/'本视频分镜.json',plan)
                             item['提示词状态']='已完成'
@@ -343,8 +379,11 @@ def watch(home, config, stop, log):
                     item.setdefault('完成时间',time.time())
                 persist()
             except Exception as error:
-                item['状态']='处理失败'
-                item.setdefault('完成时间',time.time())
+                item['状态']='等待网页修复' if str(error).startswith('等待网页修复：') else '处理失败'
+                if item['状态']=='等待网页修复':
+                    item['网页修复目录']=str(error).split('：',1)[1]
+                else:
+                    item.setdefault('完成时间',time.time())
                 item['错误']=str(error).replace(key,'[redacted]')
                 persist()
                 log('自动处理失败：'+item['错误'])

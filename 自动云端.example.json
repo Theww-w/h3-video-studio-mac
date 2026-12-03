@@ -1,0 +1,14 @@
+{
+  "host": "www.runninghub.cn",
+  "workflowId": "YOUR_WORKFLOW_ID",
+  "outputNode": "YOUR_VIDEO_OUTPUT_NODE",
+  "instanceType": "plus",
+  "graphFile": "workflow.json",
+  "durationNodes": ["YOUR_DURATION_NODE"],
+  "inputs": [
+    {"nodeId": "YOUR_PRODUCT_IMAGE_NODE", "fieldName": "image", "autoSource": "product", "file": "我的素材/产品图/产品三视图.png"},
+    {"nodeId": "YOUR_LOGO_IMAGE_NODE", "fieldName": "image", "autoSource": "logo", "file": "我的素材/Logo细节.png"},
+    {"nodeId": "YOUR_STORYBOARD_IMAGE_NODE", "fieldName": "image", "autoSource": "grid", "file": "自动生成宫格.png"},
+    {"nodeId": "YOUR_PROMPT_NODE", "fieldName": "prompt", "autoSource": "prompt", "textFile": "自动生成提示词.txt"}
+  ]
+}
