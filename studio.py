@@ -1016,6 +1016,43 @@ def gui():
                 win.after(0,finish)
         threading.Thread(target=work,daemon=True).start()
 
+    def import_link_document():
+        config_path=HOME/'自动工作.local.json'
+        config=read(config_path) if config_path.is_file() else {}
+        directory=config.get('素材目录')
+        if not directory:
+            return mb.showerror('链接文档','请先用「自动工作」选择一次素材目录。',parent=win)
+        filename=fd.askopenfilename(title='导入对标链接文档',filetypes=[('链接文档','*.txt *.md *.csv *.docx')],parent=win)
+        if not filename:
+            return
+        try:
+            from link_documents import extract_links
+            links=extract_links(filename)
+        except Exception as error:
+            return mb.showerror('链接文档',str(error),parent=win)
+        document_button.configure(state='disabled')
+        status.config(text=f'发现 {len(links)} 条不同链接，准备下载…')
+        if monitor_stop is None or monitor_stop.is_set():
+            automatic_work()
+        def log(message):
+            win.after(0,lambda:status.config(text=message))
+        def completed(result,error):
+            document_button.configure(state='normal')
+            if error:
+                return mb.showerror('链接文档',error,parent=win)
+            success,failed,skipped=result
+            message=f'新增下载 {success} 条，已完成跳过 {skipped} 条，失败 {failed} 条。视频已进入自动目录。'
+            status.config(text=message)
+            mb.showinfo('链接文档',message,parent=win)
+        def work():
+            try:
+                from link_documents import download_document
+                result=download_document(filename,Path(directory),HOME/'runtime',probe,log)
+                win.after(0,completed,result,None)
+            except Exception as error:
+                win.after(0,completed,None,str(error))
+        threading.Thread(target=work,daemon=True).start()
+
     def automatic_settings():
         path=HOME/'自动工作.local.json'
         config=read(path) if path.is_file() else {}
@@ -1394,6 +1431,8 @@ def gui():
     button(bar,'只做参考包',lambda:start('pack'),'Soft',11).pack(side='right',padx=10)
     button(bar,'运行样片',lambda:start('demo'),'Plain').pack(side='left')
     button(production,'批量设置',automatic_settings,'Dark').pack(side='left',padx=(8,0))
+    document_button=button(bar,'导入链接文档',import_link_document,'Soft')
+    document_button.pack(side='left',padx=(8,0))
     auto_button=button(bar,'自动工作',automatic_work,'Go')
     auto_button.pack(side='left',padx=(8,0))
     watch_button=button(bar,'批量监听',batch_watch,'Go')
