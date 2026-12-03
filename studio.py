@@ -1056,7 +1056,8 @@ def gui():
             sheet.paste(tile,((index%columns)*512+(512-tile.width)//2,(index//columns)*512+(512-tile.height)//2))
         target=assets/'产品参考合图.png'
         sheet.save(target)
-        save(config_file,{'素材目录':str(root),'产品':product,'平台':platform,'目标秒':seconds})
+        config.update({'素材目录':str(root),'产品':product,'平台':platform,'目标秒':seconds,'产品合图':str(target)})
+        save(config_file,config)
         setfiles(1,[target])
         video_folder=root/'对标视频'
         if not video_folder.is_dir():
@@ -1075,7 +1076,11 @@ def gui():
                 status.config(text=error or '自动工作已停止')
         def work():
             try:
-                watch_reference_folder(video_folder,product,platform,[target],seconds,event,log)
+                if config.get('云端配置'):
+                    from automatic_queue import watch
+                    watch(HOME,config,event,log)
+                else:
+                    watch_reference_folder(video_folder,product,platform,[target],seconds,event,log)
                 win.after(0,completed,None)
             except Exception as error:
                 win.after(0,completed,str(error))
@@ -1368,6 +1373,8 @@ def gui():
     win.geometry(f'1080x{max(win.winfo_reqheight(),740)}')
 
     if '--ui-test' in sys.argv: win.after(350,win.destroy)
+    elif (HOME/'自动工作.local.json').is_file() and read(HOME/'自动工作.local.json').get('自动启动'):
+        win.after(500,automatic_work)
     win.mainloop()
 if __name__=='__main__':
     if '--demo' in sys.argv: print(run(*demo()))
