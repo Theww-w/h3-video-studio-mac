@@ -52,6 +52,8 @@ def watch(home, config, stop, log):
             try:
                 item['状态'],item['已发送云端取消']=cloud_state(item['批次'],key,item.get('已发送云端取消',False))
                 item.pop('取消错误',None)
+                if item['状态'] in ('已取消','云端已完成，后续已取消','云端失败'):
+                    item.setdefault('完成时间',time.time())
             except Exception as error:
                 item['状态']='取消待核对'
                 item['取消错误']=str(error).replace(key,'[redacted]')
@@ -86,12 +88,14 @@ def watch(home, config, stop, log):
                             status=json.load(response)
                         if status.get('status') in ('FAILED','CANCELLED','CANCELED'):
                             item['状态']='云端失败'
+                            item.setdefault('完成时间',time.time())
                             item['错误']=status.get('errorCode','')
                     except (OSError,ValueError):
                         pass
                 task_id = s.read(task)['taskId']
                 if (batch/s.CLIP/f'RunningHub_{task_id}.mp4').exists():
                     item['状态'] = '已下载'
+                    item.setdefault('完成时间',time.time())
                     s.log_runninghub_review(batch, log)
                 persist()
 
@@ -154,20 +158,27 @@ def watch(home, config, stop, log):
             if marker(root,checksum).is_file() and checksum not in state:
                 state[checksum]={'状态':'已取消','批次':'','计费尝试':0,'DeepSeek状态':'已取消','源文件':str(source)}
                 persist()
-            if checksum in state:
+            if checksum in state and state[checksum]['状态']!='等待处理':
                 continue
+            if checksum not in state:
+                state[checksum]={'状态':'等待处理','批次':'','源文件':str(source),'计费尝试':0,'创建时间':time.time()}
+                persist()
             active=sum(item['状态'] in ('已提交','提交待核对','取消中','取消待核对') for item in state.values())
             if active>=max(1,min(3,int(config.get('同时任务数',1)))):
-                break
+                continue
+            item=state[checksum]
+            item['状态']='准备素材'
+            item['开始时间']=time.time()
+            persist()
             try:
                 batch = s.run(config['产品'], config['平台'], str(source), source, [product], [],
                               seconds=config['目标秒'], log=log, export=False)
             except Exception as error:
-                state[checksum]={'状态':'处理失败','批次':'','源文件':str(source),'计费尝试':0,'错误':str(error)}
+                item.update({'状态':'处理失败','错误':str(error),'完成时间':time.time()})
                 persist()
                 log('参考包处理失败：'+str(error))
                 continue
-            item = {'状态':'参考包已完成', '批次':str(batch), '计费尝试':0, '源文件':str(source)}
+            item.update({'状态':'参考包已完成', '批次':str(batch)})
             state[checksum] = item
             persist()
             try:
@@ -229,19 +240,23 @@ def watch(home, config, stop, log):
                 s.save(batch/'runninghub.local.json',local)
                 if marker(root,checksum).is_file():
                     item['状态']='已取消'
+                    item.setdefault('完成时间',time.time())
                     persist()
                     continue
                 item['状态']='提交待核对'
                 item['计费尝试']=1
+                item['提交时间']=time.time()
                 persist()
                 code=request('submit',batch)
                 if (batch/'RunningHub任务.json').exists():
                     item['状态']='已提交'
                 elif code:
                     item['状态']='已取消' if marker(root,checksum).is_file() else '提交失败'
+                    item.setdefault('完成时间',time.time())
                 persist()
             except Exception as error:
                 item['状态']='处理失败'
+                item.setdefault('完成时间',time.time())
                 item['错误']=str(error).replace(key,'[redacted]')
                 persist()
                 log('自动处理失败：'+item['错误'])
