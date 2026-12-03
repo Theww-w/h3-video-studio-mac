@@ -447,6 +447,8 @@ def log_runninghub_review(batch, log):
         result = review_runninghub_download(batch, log)
         if result:
             log(f'本机复核报告：{result/"报告.html"}')
+            if refs and generated.is_file():
+                build(batch,refs[0],generated)
     except (RuntimeError, ValueError, OSError, KeyError) as error:
         log(f'生成原片已保存，本机复核失败：{error}')
 
