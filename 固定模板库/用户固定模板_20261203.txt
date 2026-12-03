@@ -1,0 +1,110 @@
+subject_definitions:
+<Subject 1> is the single kitchen scissors shown in <Picture 1>. Picture 1 contains front, side and back views of ONE tool. Preserve its champagne-colored metal blades, transparent double-loop handles, round pivot, proportions and permanent assembly.
+
+<Subject 2> is the original product logo shown in <Picture 2>. Preserve its exact glyphs, strokes, orientation and proportions. The logo is engraved on the UPPER FRONT BLADE immediately below the round pivot, centered across the blade width. It remains physically attached to the metal and follows the blade's perspective.
+
+Pictures 3 onward are twelve-panel chronological action references extracted from the reference video. Read each grid from left to right, then top to bottom. Each grid describes ONE continuous action, not twelve repeated cuts. Use their kitchen layout, lighting and hand placement. Replace their scissors with <Subject 1>. Never render the grids themselves.
+
+summary:
+A 25-second vertical realistic kitchen product demonstration, following the reference video's setting and conversational rhythm.
+Use stable framing, small natural hand movements and physically complete cutting actions.
+Each ingredient receives exactly ONE cut.
+The ingredient named in the narration appears on screen during that phrase.
+All narration is off-screen. No subtitles, titles, captions or screen graphics.
+
+retention_analysis:
+Keep the same scissors, hands and short rounded nude-pink manicure throughout.
+Maintain natural skin texture and correct fingers.
+Keep both blades and handles connected through one pivot.
+Preserve the reference kitchen's 【背景摆设、花盆、洗洁精、台面和水槽】.
+The cutting board remains flat on the countertop.
+During product display, keep the front blade and its upper logo visible and in focus.
+
+detailed_description:
+[Shot 1｜00:00–00:03]
+A locked medium shot shows the reference kitchen and countertop.
+One hand normally holds the complete CLOSED scissors, front blade facing the camera.
+The hand stays steady, with no spinning, disassembly or changing grip.
+Voiceover: <d>[Chinese]【开场口播】</d>
+
+[Shot 2｜00:03–00:07]
+An uninterrupted close-up shows 【食材A】 above a collection bowl.
+The left hand holds the intact ingredient safely away from the cutting point.
+The right hand opens the scissors around 【薄软、实际可剪的连接处】.
+Both blades visibly enclose the same attached cutting point.
+The fingers squeeze the handles ONCE. The blades close completely and visibly sever the material.
+ONLY AFTER severing does the detached piece fall naturally into the bowl.
+Hold the completed result. The offcut stays down and the scissors stay closed.
+For scallions, cut straight across, with the blade edges perpendicular to the stalks.
+Voiceover: <d>[Chinese]【提到食材A的口播】</d>
+One crisp dry snip occurs exactly when the blades sever the ingredient.
+
+[Shot 3｜00:07–00:11]
+A locked close-up shows 【食材B】.
+Begin with intact material, without an existing notch.
+Open blades surround the thin cutting point.
+One natural squeeze closes the blades and severs it.
+The offcut then falls into 【容器】 and stays there.
+Maintain the same grip and a small wrist movement.
+Voiceover: <d>[Chinese]【提到食材B的口播】</d>
+One synchronized snip at the actual cut.
+
+[Shot 4｜00:11–00:16]
+A locked close-up shows 【薄的去骨鸡腿肉／其他薄软肉边】 resting on a dedicated cutting board.
+The board lies flat on the countertop throughout.
+The left hand gently steadies the far side, keeping fingers visible and away from the blades.
+The open blades enclose one thin free edge of the meat.
+One relaxed squeeze fully closes the blades and cuts through that edge.
+A clear separation gap appears. The detached piece settles naturally onto the board.
+Keep the completed result without reopening or cutting again.
+Voiceover: <d>[Chinese]【对应肉类的口播】</d>
+One short crisp snip at full severing.
+
+[Shot 5｜00:16–00:19]
+A fixed shot shows only the complete scissors being rinsed under a gentle stream in an empty sink.
+Hold the tool normally. Keep the blades and handles connected.
+No food or cutting board is held beneath the water.
+Voiceover: <d>[Chinese]【清洁相关口播】</d>
+Natural running-water sound.
+
+[Shot 6｜00:19–00:24]
+A stable close-up shows the transparent handles and upper front-blade logo.
+Cut to a fixed medium shot revealing the reference kitchen background.
+The scissors remain closed and fully assembled, front facing the camera.
+Hands maintain one comfortable grip.
+Voiceover: <d>[Chinese]【产品介绍和收尾口播】</d>
+
+[Shot 7｜00:24–00:25]
+Hold the completed product pose.
+Narration has finished. Quiet room ambience and low background music remain.
+
+Physical action rules:
+Every cutting shot follows this exact causal order:
+intact attached ingredient → open blades enclose it → visible contact → ONE complete closure → visible separation → detached piece falls → completed result remains.
+
+One cut per ingredient. No repeated squeezing, retry, replay, regrowth or return to the starting state.
+Use thin soft cutting points. Do not depict solid bones being severed.
+Keep the actual cutting point visible throughout the closure.
+Hands, food and blades remain separate solid objects.
+Keep the board on the countertop and the same normal grip throughout.
+Use normal-speed cutting, steady cameras and simple cuts between scenes.
+Avoid large gestures, spinning tools, orbiting cameras, tossing, sudden regripping or disassembly.
+
+overall_soundscape:
+One consistent Mandarin female voice, clear and conversational, with the reference video's natural product-demonstration rhythm.
+Read ONLY the marked Chinese voiceover lines, once each, in chronological order.
+Scene directions, timestamps and reference descriptions are silent.
+Match every ingredient phrase to its corresponding visual.
+Use natural pauses. No overlapping speakers, repeated phrases, invented tail speech or sudden acceleration at the end.
+Complete narration by 24 seconds.
+
+Each actual severing action produces ONE audible, short, dry metallic “咔嚓”, synchronized precisely with the cut.
+No snips during idle handling.
+Landing sounds occur after the offcut touches the bowl or board.
+Water sound occurs only during rinsing.
+All dialogue is audio-only; do not generate subtitles.
+
+non_diegetic_music:
+Quiet, light, upbeat instrumental music with soft plucked strings and gentle percussion.
+No vocals. Music stays clearly below narration and cutting sounds.
+Keep a steady rhythm without dramatic transitions.
