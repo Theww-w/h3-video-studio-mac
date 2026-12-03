@@ -23,7 +23,7 @@ def download_reference(url, folder, ffmpeg_dir=None):
               '-f','bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b',
               '--merge-output-format','mp4','-o','对标视频.%(ext)s',
               '--print','after_move:filepath']
-    if ffmpeg_dir and (ffmpeg_dir/'ffmpeg.exe').is_file():
+    if ffmpeg_dir and any((ffmpeg_dir/name).is_file() for name in ('ffmpeg','ffmpeg.exe')):
         command+=['--ffmpeg-location',str(ffmpeg_dir)]
     result=subprocess.run([*command,'--',url],cwd=folder,capture_output=True,
                           encoding='utf-8',errors='replace',timeout=600)

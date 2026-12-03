@@ -24,7 +24,7 @@ def post(host, key, action, fields, path=None):
         payload+=path.read_bytes()+f'\r\n--{boundary}--\r\n'.encode()
         content_type=f'multipart/form-data; boundary={boundary}'
     route=action if action.startswith('/') else f'/task/openapi/{action}'
-    stage={'/api/openapi/getJsonApiFormat':'核对云端工作流','upload':'上传参考图','create':'提交生成','outputs':'查询任务'}[action]
+    stage={'/api/openapi/getJsonApiFormat':'核对云端工作流','upload':'上传参考图','create':'提交生成','outputs':'查询任务','cancel':'取消任务','/openapi/v2/query':'查询用量'}[action]
     request=Request(f'https://{host}{route}',payload,
                     {'Authorization':f'Bearer {key}','Content-Type':content_type})
     try:
@@ -61,6 +61,11 @@ def check_workflow(config,host,key,nodes):
         raise ValueError(f'云端工作流缺少输出节点 {config["outputNode"]}。')
 
 def submit(batch, config, host, key, record):
+    def check_cancel():
+        path=Path(config.get('cancelFile',str(batch/'取消请求.json')))
+        if path.is_file():
+            raise ValueError('任务已请求取消，停止上传和提交。')
+    check_cancel()
     nodes=[]
     overrides=config['inputs']
     for item in overrides:
@@ -80,20 +85,41 @@ def submit(batch, config, host, key, record):
         nodes.append((str(node_id),field,kind,value))
     if not any(kind=='file' for _,_,kind,_ in nodes):
         raise ValueError('请绑定至少一份参考文件对应的加载节点。')
-    check_workflow(config,host,key,nodes)
+    graph=None
+    if config.get('graphFile'):
+        graph_path=(batch/config['graphFile']).resolve()
+        if not graph_path.is_relative_to(batch) or not graph_path.is_file():
+            raise ValueError('批次内找不到保存的工作流。')
+        graph=json.loads(graph_path.read_text('utf-8'))
+        for node,field,_,_ in nodes:
+            if field not in graph.get(node,{}).get('inputs',{}):
+                raise ValueError(f'保存的工作流缺少 {node}:{field}。')
+        if str(config['outputNode']) not in graph:
+            raise ValueError('保存的工作流缺少输出节点。')
+    else:
+        check_workflow(config,host,key,nodes)
     bindings=[]
     for node,field,kind,value in nodes:
+        check_cancel()
         if kind=='file':
             try:
                 value=okay(post(host,key,'upload',{'apiKey':key,'fileType':'input'},value))['fileName']
             except ValueError as error:
                 raise ValueError(f'参考图节点 {node} 上传失败。{error}') from None
         bindings.append({'nodeId':node,'fieldName':field,'fieldValue':value})
+    check_cancel()
     with record.open('x',encoding='utf-8') as f:
         json.dump({'状态':'已发起提交，待获取 ID','workflowId':config['workflowId'],'host':host},f,ensure_ascii=False)
     request={'apiKey':key,'workflowId':config['workflowId'],'nodeInfoList':bindings}
+    if graph is not None:
+        for binding in bindings:
+            graph[binding['nodeId']]['inputs'][binding['fieldName']]=binding['fieldValue']
+        request.pop('nodeInfoList')
+        request['workflow']=json.dumps(graph,ensure_ascii=False)
+        (batch/'已提交工作流.json').write_text(json.dumps(graph,ensure_ascii=False,indent=2),encoding='utf-8')
     if config.get('instanceType'):
         request['instanceType']=config['instanceType']
+    check_cancel()
     response=post(host,key,'create',request)
     if response.get('code')!=0 and not (response.get('data') or {}).get('taskId'):
         # A response with an explicit rejection can be corrected and retried.
@@ -123,6 +149,11 @@ def fetch(batch, host, key, task_id, node, wait):
             print('任务仍在排队或运行，之后可执行 resume。')
             return None
         time.sleep(10)
+    try:
+        usage=post(host,key,'/openapi/v2/query',{'taskId':task_id})
+        (batch/'云端状态.json').write_text(json.dumps(usage,ensure_ascii=False,indent=2),encoding='utf-8')
+    except (ValueError,OSError):
+        pass
     videos=[item for item in outputs if str(item.get('nodeId'))==node and item.get('fileType','').lower()=='mp4']
     if len(videos)!=1:
         raise ValueError('输出节点没有唯一的 MP4，请在 RunningHub 核对任务结果及节点。')
