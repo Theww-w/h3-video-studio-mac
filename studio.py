@@ -192,12 +192,35 @@ def confirm(folder,keys):
         if k in data['建议规则']:
             rules[k]=dict(round=folder.name,text=RULE[k])
     save(p,rules)
+
+def locked_prompt(template, original, replacement):
+    if not original or template.count(original) != 1:
+        raise ValueError('原口播必须在最佳提示词中完整出现一次。')
+    if not replacement.strip():
+        raise ValueError('请输入新口播。')
+    return template.replace(original, replacement, 1)
+
+
+def load_fixed_prompt(parent):
+    config = parent/'固定模板.json'
+    if not config.is_file():
+        return None
+    data = read(config)
+    template = (parent/data['提示词']).read_text(encoding='utf-8')
+    if hashlib.sha256(template.encode('utf-8')).hexdigest() != data['SHA256']:
+        raise ValueError('固定提示词校验失败，请重新导入最佳模板。')
+    return locked_prompt(template, data['原口播'], data['新口播'])
+
+
 def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,old='',task='',log=print,long_video=False,export=True):
     if not all([product,platform,source,ref]) or len(views) not in (1,3):
         raise ValueError('请填写产品、平台、来源，选 1 条对标和 1 张三视合图或 3 张单图。')
     if not (15<=seconds<=30 and limit>0 and 0<threshold<=100):
         raise ValueError('目标时长 15–30 秒，条数至少 1，门槛 1–100。')
     parent=scope(product,platform)
+    fixed_prompt=load_fixed_prompt(parent)
+    if fixed_prompt is not None:
+        old=fixed_prompt
     folder=parent/datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     pack=folder/PACK
     for name in [REF,PRODUCT,CLIP,MIX,PACK,'预览']:
@@ -337,6 +360,10 @@ def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,
         pos=old.find('overall_soundscape')
         if pos<0: pos=len(old)
         revised=old[:pos]+'\n'+'\n'.join(notes)+'\n\n'+old[pos:] if notes else old
+    if fixed_prompt is not None:
+        revised = fixed_prompt
+        info['模板模式']='固定动作场景，仅替换口播'
+        info['连续视频审核']='待观看完整视频；画面相似度仅作辅助'
     write(pack/'下一版.txt',revised)
     import difflib
     base=(pack/'初版.txt').read_text(encoding='utf-8')
@@ -490,6 +517,8 @@ def watch_reference_folder(folder,product,platform,views,seconds,stop,log,cloud=
                     text='\n'.join(line for line in original.splitlines() if not line.startswith('<Picture '))
                     text=re.sub(r'<Picture (?:[2-9]|[1-9][0-9]+)>','<Picture 2>',text)
                     text=text.replace('summary:', '<Picture 2> is a chronological 12-frame storyboard. Read left to right, top to bottom. Use its framing and lighting only. Render full-screen shots without panels, watermarks, text, or competing products.\n\nsummary:',1)
+                    if info.get('模板模式'):
+                        text = original
                     write(pack/'自动提交提示词.txt',text)
                     save(local,config)
                     submissions+=1
@@ -1139,6 +1168,34 @@ def gui():
                 win.after(0,complete,str(error),True)
         threading.Thread(target=work,daemon=True).start()
 
+
+    def fixed_template_dialog():
+        p,t=[v.get().strip() for v in fields[:2]]
+        if not p or not t:
+            return mb.showerror('固定模板','请先填写产品和平台。')
+        filename=fd.askopenfilename(title='导入之前最好的一版完整提示词',filetypes=[('提示词','*.txt')],parent=win)
+        if not filename:
+            return
+        template=Path(filename).read_text(encoding='utf-8-sig')
+        from tkinter import simpledialog
+        original=simpledialog.askstring('锁定模板','粘贴模板中的完整原口播，须精确匹配一次。',parent=win)
+        if original is None:
+            return
+        replacement=simpledialog.askstring('新口播','输入本轮新口播。动作、场景和其他文字保持锁定。',initialvalue=original,parent=win)
+        if replacement is None:
+            return
+        try:
+            locked_prompt(template,original,replacement)
+            parent=scope(p,t)
+            parent.mkdir(parents=True,exist_ok=True)
+            name='最佳提示词_'+datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.txt'
+            write(parent/name,template)
+            save(parent/'固定模板.json',{'提示词':name,'原口播':original,'新口播':replacement,
+                 'SHA256':hashlib.sha256(template.encode('utf-8')).hexdigest()})
+            mb.showinfo('固定模板','已保存最佳提示词。本产品和平台后续参考包只替换口播。纠错建议保留在报告中，修改模板需重新导入。',parent=win)
+        except (ValueError,OSError) as error:
+            mb.showerror('固定模板',str(error),parent=win)
+
     def reuse():
         f=fd.askopenfilename(title='选择已验证的建议所在轮次',initialdir=last or ROOT,filetypes=[('记录','记录.json')])
         if not f:return
@@ -1154,6 +1211,7 @@ def gui():
             subprocess.run(['/usr/bin/open',str(ROOT)],check=True)
         else:
             os.startfile(ROOT)
+    button(tools,'固定模板',fixed_template_dialog,'Dark').pack(side='left',padx=4)
     button(tools,'历史批次',open_history,'Dark').pack(side='left')
     button(tools,'确认规则',reuse,'Dark').pack(side='left',padx=8)
     button(tools,'RunningHub',runninghub_dialog,'Dark').pack(side='left')
