@@ -11,7 +11,7 @@ def enqueue(root, parent_id, source, state):
         raise ValueError('原始视频不存在，请重新上传。')
     folder=root/'重新生成请求'
     folder.mkdir(parents=True,exist_ok=True)
-    active={'参考包已完成','提交待核对','已提交','取消中','取消待核对'}
+    active={'等待处理','准备素材','参考包已完成','提交待核对','已提交','取消中','取消待核对'}
     for path in folder.glob('*.json'):
         job=json.loads(path.read_text('utf-8'))
         if job.get('上一轮')==parent_id and (path.stem not in state or state[path.stem]['状态'] in active):
