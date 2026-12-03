@@ -84,7 +84,7 @@ def generate_dialogue(key, original, brief):
         with urlopen(request, timeout=90) as response:
             result = json.load(response)
     except HTTPError as error:
-        raise ValueError(f'DeepSeek HTTP {error.code}，检查密钥、余额和模型配置。') from None
+        raise ValueError(deepseek_http_message(error.code)) from None
     except (URLError, TimeoutError):
         raise ValueError('DeepSeek 网络请求失败，可稍后手动重试。') from None
     try:
@@ -152,9 +152,41 @@ def optimize_spoken_prompt(template, key, notes=''):
         revised=json.loads(choice['message']['content'])['lines']
         if not isinstance(revised,list) or len(revised)!=len(lines) or any(not isinstance(x,str) or not x.strip() for x in revised):
             raise ValueError('口播优化段数不匹配。')
-    except (HTTPError,URLError,TimeoutError,KeyError,IndexError,TypeError,json.JSONDecodeError):
-        raise ValueError('DeepSeek 优化请求失败，检查密钥或服务状态。') from None
+    except HTTPError as error:
+        raise ValueError(deepseek_http_message(error.code)) from None
+    except (URLError,TimeoutError):
+        raise ValueError('DeepSeek 网络连接失败，请检查网络后重试。') from None
+    except (KeyError,IndexError,TypeError,json.JSONDecodeError):
+        raise ValueError('DeepSeek 返回格式异常，未修改固定提示词。') from None
     output=template
     for match,text in reversed(list(zip(spans,revised))):
         output=output[:match.start()]+text.strip()+output[match.end():]
     return output
+
+
+
+def deepseek_http_message(code):
+    messages={401:'DeepSeek 密钥无效（HTTP 401）。请在批量设置重新配置 DeepSeek API 密钥。',
+              402:'DeepSeek 账户余额不足（HTTP 402）。',
+              429:'DeepSeek 请求限流（HTTP 429），请稍后重试。',
+              400:'DeepSeek 请求参数不被接受（HTTP 400），请检查模型配置。'}
+    return messages.get(code,f'DeepSeek 服务请求失败（HTTP {code}）。')
+
+
+def validate_deepseek_key(key):
+    key=key.strip()
+    if key.lower().startswith('bearer '):
+        key=key[7:].strip()
+    if not key or any(character.isspace() for character in key):
+        raise ValueError('请只粘贴 API 密钥本身，不包含说明文字或换行。')
+    request=Request('https://api.deepseek.com/models',headers={'Authorization':'Bearer '+key})
+    try:
+        with urlopen(request,timeout=15) as response:
+            result=json.load(response)
+        if not isinstance(result.get('data'),list):
+            raise ValueError('DeepSeek 密钥验证返回异常。')
+    except HTTPError as error:
+        raise ValueError(deepseek_http_message(error.code)) from None
+    except (URLError,TimeoutError):
+        raise ValueError('无法连接 DeepSeek 验证密钥，请检查网络。') from None
+    return key
