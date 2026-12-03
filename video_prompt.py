@@ -1,0 +1,110 @@
+"""Create one source-specific H3 prompt from visual evidence and local transcripts."""
+import base64
+import io
+import json
+import math
+import os
+import re
+import subprocess
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from PIL import Image, ImageOps
+
+
+def local_transcripts(video, batch):
+    import studio as s
+    home=Path(__file__).resolve().parent
+    folder=Path(batch)/'源视频分析'
+    folder.mkdir(exist_ok=True)
+    s.ff('-i',video,'-vf','fps=2,scale=640:-2','-q:v','3',folder/'frame_%04d.jpg')
+    source=home/'caption_transcript.swift'
+    executable=home/'runtime'/'caption_transcript'
+    if not executable.exists() or executable.stat().st_mtime<source.stat().st_mtime:
+        subprocess.run(['swiftc',str(source),'-o',str(executable)],check=True,capture_output=True)
+    files=sorted(folder.glob('frame_*.jpg'))
+    result=subprocess.run([str(executable),*map(str,files)],check=True,capture_output=True,text=True,timeout=180)
+    captions=json.loads(result.stdout)
+    (folder/'字幕OCR.json').write_text(json.dumps(captions,ensure_ascii=False,indent=2),encoding='utf-8')
+    speech=[]
+    speech_source=home/'source_speech.swift'
+    try:
+        speech_result=subprocess.run(['swift',str(speech_source),str(video)],capture_output=True,text=True,timeout=45)
+        if speech_result.returncode==0:
+            speech=json.loads(speech_result.stdout)
+    except (OSError,ValueError,subprocess.TimeoutExpired):
+        pass
+    (folder/'本机语音识别.json').write_text(json.dumps(speech,ensure_ascii=False,indent=2),encoding='utf-8')
+    return {'字幕OCR':captions,'本机语音识别':speech}
+
+
+def source_prompt(guide, evidence, images, duration, key, usage_dir, brand='小顽意'):
+    from costs import record_deepseek
+    from studio_extensions import deepseek_http_message
+    content=[{'type':'text','text':json.dumps({
+        '规范模板':guide,'原视频证据':evidence,'目标秒':duration,
+        '图片顺序':'第1张是产品三视图，第2张是Logo细节，后续为原视频按时间分组的无字幕动作宫格。'},
+        ensure_ascii=False)}]
+    for path in images:
+        with Image.open(path) as image:
+            image=ImageOps.contain(image.convert('RGB'),(960,960))
+            output=io.BytesIO()
+            image.save(output,format='JPEG',quality=80)
+        content.append({'type':'image_url','image_url':{'url':'data:image/jpeg;base64,'+base64.b64encode(output.getvalue()).decode()}})
+    instruction='''根据本条原视频的宫格、时间映射、字幕OCR和本机语音识别，重新编写这条视频专属的H3分镜。模板只提供产品、Logo和物理动作规范，不沿用示例食材、固定镜头数量或时间分配。不得编造观察结果；字幕OCR可能含背景文字，语音也可能识别错字，结合证据纠正，不把装饰文字当口播。完整保留原口播含义与顺序，品牌改为小顽意；没有可靠口播证据时voiceover留空，不冒充转录。每个食材只剪一次，剪断后才落下，产品和Logo以图片为准。输出JSON对象，字段background为原片背景描述，summary为本条概述，shots为连续时间顺序数组，每项仅含start、end（秒）、visual（英文画面描述）、voiceover（中文台词）。第一镜start为0，前后衔接，最后end等于目标秒。禁止占位符、字幕、宫格画面和额外重复切剪。必须按宫格时间映射定位原片镜头，不把每张宫格直接当作一个顺序镜头。口播提到鱼虾海鲜时画面必须为鱼虾；提到鸡脚或鸡爪时必须为鸡脚，只剪软皮连接处，不换成鸡腿肉。口播提到哪种食材，visual必须明确写同种食材的英文名。若原片画面与口播冲突，以口播食材对应画面为准，同时保留背景和镜头节奏。纠正明显语音错字，例如“薅羊毛”语境用“不薅”，不要误写“不要”。最后单独保留一秒静态收尾，最后一镜start=目标秒-1、end=目标秒、voiceover为空，所有台词此前读完。'''
+    body={'model':os.environ.get('DEEPSEEK_VISION_MODEL','deepseek-flash'),
+          'thinking':{'type':'disabled'},'max_tokens':8000,'response_format':{'type':'json_object'},
+          'messages':[{'role':'system','content':instruction},{'role':'user','content':content}]}
+    request=Request('https://api.deepseek.com/chat/completions',json.dumps(body).encode(),
+                    {'Authorization':'Bearer '+key,'Content-Type':'application/json'})
+    try:
+        with urlopen(request,timeout=180) as response:result=json.load(response)
+        record_deepseek(result,usage_dir)
+        choice=result['choices'][0]
+        if choice['finish_reason']!='stop':raise ValueError('专属提示词生成不完整。')
+        plan=json.loads(choice['message']['content'])
+        shots=plan['shots']
+        if not isinstance(shots,list) or not 1<=len(shots)<=24:raise ValueError('专属提示词镜头数异常。')
+        previous=0.
+        for shot in shots:
+            start=float(shot['start']);end=float(shot['end'])
+            if not math.isfinite(start+end) or abs(start-previous)>.05 or not start<end<=duration+.05:
+                raise ValueError('专属提示词时间轴不连续，已停止提交。')
+            if not isinstance(shot['visual'],str) or not isinstance(shot['voiceover'],str):
+                raise ValueError('专属提示词内容格式异常。')
+            previous=end
+        if abs(previous-duration)>.05:raise ValueError('专属提示词没有覆盖目标时长。')
+        if shots[-1]['voiceover'].strip() or abs(float(shots[-1]['start'])-(duration-1))>.05:
+            raise ValueError('专属提示词未保留最后一秒安静收尾。')
+        foods=[(r'鱼虾|海鲜',r'fish|shrimp|seafood'),(r'鸡脚|鸡爪',r'chicken (?:foot|feet)|claw'),
+               (r'葱',r'scallion|spring onion|green onion'),(r'菜花|西兰花',r'cauliflower|broccoli')]
+        for shot in shots:
+            for chinese,english in foods:
+                if re.search(chinese,shot['voiceover']) and not re.search(english,shot['visual'],re.I):
+                    raise ValueError('食材口播与分镜不一致，已暂停提交：'+shot['voiceover'])
+
+        if '【' in json.dumps(plan,ensure_ascii=False):raise ValueError('专属提示词仍含占位符。')
+        if brand and not any(brand in shot['voiceover'] for shot in shots):
+            first=next((shot for shot in shots if shot['voiceover'].strip()),None)
+            if first:
+                first['voiceover']=brand+'，'+first['voiceover']
+                plan['品牌校正']='已按产品设置补入品牌'
+        identity=guide.split('summary:')[0].strip()
+        physical=guide.split('Physical action rules:',1)[1].split('overall_soundscape:',1)[0].strip()
+        background=str(plan['background']);summary=str(plan['summary'])
+        lines=[]
+        for index,shot in enumerate(shots,1):
+            lines.append(f"[Shot {index}] {shot['start']}–{shot['end']} seconds. {shot['visual']}\nVoiceover: <d>[Chinese] {shot['voiceover']}</d>")
+        prompt='\n\n'.join([identity,'summary:\n'+summary,
+            'Reference kitchen background:\n'+background,'detailed_description:\n'+'\n\n'.join(lines),
+            'Physical action rules:\n'+physical,
+            f'overall_soundscape:\nOne consistent Mandarin female voice. Read only tagged Chinese dialogue once in order. Match ingredient to narration. Complete within {duration} seconds. No subtitles or screen graphics. One snip per actual severing; water sound only during rinse.',
+            'non_diegetic_music:\nQuiet light instrumental below narration, no vocals.'])
+        return prompt,plan
+    except HTTPError as error:
+        raise ValueError(deepseek_http_message(error.code)) from None
+    except (URLError,TimeoutError):
+        raise ValueError('DeepSeek 视频专属提示词请求超时或网络失败。') from None
+    except (KeyError,IndexError,TypeError,json.JSONDecodeError):
+        raise ValueError('DeepSeek 视频专属提示词格式异常，未提交生成。') from None
