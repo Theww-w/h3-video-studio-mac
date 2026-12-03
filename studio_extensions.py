@@ -30,7 +30,7 @@ def action_grid(frames, cuts, duration, ranges):
     """Eight action frames and four context frames, with chronological output."""
     if ranges:
         ranges = parse_ranges(','.join(f'{a}-{b}' for a, b in ranges), duration)
-        method = '指定剪菜过程优先，8 张动作帧＋4 张场景帧'
+        method = '指定重点动作优先，8 张动作帧＋4 张场景帧'
     else:
         # Frame differences identify motion candidates, including possible camera motion.
         # Preserve the surrounding window instead of sampling just the difference peak.
@@ -50,7 +50,7 @@ def action_grid(frames, cuts, duration, ranges):
         ranges = sorted([[a,b] for _,a,b in sorted(candidates,reverse=True)[:2]])
         if not ranges:
             ranges = [[0., duration]]
-        method = '运动候选优先，需确认是否剪菜；8 张动作帧＋4 张场景帧'
+        method = '运动候选优先，需确认是否为重点动作；8 张动作帧＋4 张场景帧'
     lengths = np.array([b-a for a,b in ranges])
     cumulative = np.cumsum(lengths)
     times = []
