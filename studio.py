@@ -780,7 +780,7 @@ def gui():
                     queue.delete(identity)
                     queue_paths.pop(identity,None)
             used=sum(item.get('计费尝试',0) for item in items.values())
-            summary.config(text=f"已提交 {used} / {config.get('自动提交上限',0)}   ·   同时 {config.get('同时任务数',1)} 条")
+            summary.config(text=f"已提交 {used} 条   ·   同时 {config.get('同时任务数',1)} 条")
         except (OSError,ValueError,KeyError):
             summary.config(text='任务记录读取中…')
         win.after(2000,refresh_queue)
@@ -993,10 +993,10 @@ def gui():
         except ValueError:
             mb.showerror('批量监听','目标时长请输入 15–30 秒。',parent=win)
             return
-        limit=simpledialog.askinteger('本轮自动提交额度','填写本轮最多提交条数。0 表示仅自动抽帧和出参考包。',
-                                      minvalue=0,maxvalue=100,initialvalue=0,parent=win)
-        if limit is None:
+        generate=mb.askyesnocancel('处理方式','是否自动提交 RunningHub 生成？选择否，仅制作参考包。',parent=win)
+        if generate is None:
             return
+        limit=float('inf') if generate else 0
         cloud=None
         if limit:
             filename=fd.askopenfilename(title='选择已有云端工作流映射 runninghub.local.json',
@@ -1021,7 +1021,7 @@ def gui():
             key=os.environ.get('RUNNINGHUB_API_KEY') or simpledialog.askstring('RunningHub','输入 API 密钥，仅用于本轮',show='*',parent=win)
             if not key:
                 return
-            if not mb.askyesno('开启自动上传',f'目录内符合条件的视频将自动处理并最多提交 {limit} 条，可能消耗额度。开始批量生成？',parent=win):
+            if not mb.askyesno('开启自动上传','目录内的新视频将自动排队提交，按平台实际计费。开始批量生成？',parent=win):
                 return
             cloud=(config,key,limit)
         monitor_stop=threading.Event()
@@ -1091,22 +1091,22 @@ def gui():
         form.configure(bg=base,padx=24,pady=20)
         label(form,'批量生成',22,ink,True).pack(anchor='w',pady=(0,16))
         variables=[]
-        for title,value in [('同时运行任务数（1–3）',config.get('同时任务数',1)),
-                            ('累计提交上限（包括已经提交的任务）',config.get('自动提交上限',0))]:
+        for title,value in [('同时运行任务数（1–3）',config.get('同时任务数',1))]:
             label(form,title,14,muted).pack(anchor='w',pady=(8,4))
             variable=tk.StringVar(value=str(value))
             ttk.Entry(form,textvariable=variable,font=font(16)).pack(fill='x')
             variables.append(variable)
         def apply():
             try:
-                parallel,total=[int(v.get()) for v in variables]
-                if not 1<=parallel<=3 or not 0<=total<=1000:
-                    raise ValueError('同时任务数为 1–3，累计上限为 0–1000。')
+                parallel=int(variables[0].get())
+                if not 1<=parallel<=3:
+                    raise ValueError('同时任务数为 1–3。')
                 current=read(path) if path.is_file() else {}
-                current.update({'同时任务数':parallel,'自动提交上限':total})
+                current.pop('自动提交上限',None)
+                current['同时任务数']=parallel
                 save(path,current)
                 form.destroy()
-                status.config(text=f'批量设置已保存：同时 {parallel} 条，累计上限 {total} 条。')
+                status.config(text=f'批量设置已保存：同时 {parallel} 条，新视频自动排队处理。')
             except (ValueError,OSError) as error:
                 mb.showerror('批量设置',str(error),parent=form)
         def configure_deepseek():
