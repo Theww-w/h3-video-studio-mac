@@ -74,6 +74,38 @@ def watch(home, config, stop, log):
                     s.log_runninghub_review(batch, log)
                 persist()
 
+        for item in state.values():
+            if item['状态']!='已下载' or item.get('DeepSeek状态') in ('已完成','失败','请求已发起'):
+                continue
+            secret=os.environ.get('DEEPSEEK_API_KEY','')
+            if not secret:
+                saved=subprocess.run(['/usr/bin/security','find-generic-password','-s','H3Studio.DeepSeek','-a',os.environ.get('USER','user'),'-w'],capture_output=True,text=True)
+                secret=saved.stdout.strip() if saved.returncode==0 else ''
+            if not secret:
+                if item.get('DeepSeek状态')!='待配置密钥':
+                    log('成片已下载；请在批量设置配置 DeepSeek 密钥，以启用自动优化。')
+                item['DeepSeek状态']='待配置密钥'
+                persist()
+                continue
+            batch=Path(item['批次'])
+            try:
+                from studio_extensions import optimize_spoken_prompt
+                local=s.read(batch/'runninghub.local.json')
+                text=next(b['textFile'] for b in local['inputs'] if 'textFile' in b)
+                template=(batch/text).read_text('utf-8')
+                # Mark before the paid API call so interruptions require review.
+                item['DeepSeek状态']='请求已发起'
+                persist()
+                revised=optimize_spoken_prompt(template,secret)
+                s.write(batch/s.PACK/'DeepSeek下一版提示词.txt',revised)
+                item['DeepSeek状态']='已完成'
+                log('DeepSeek 下一版提示词已保存，动作场景文字保持锁定。')
+            except Exception as error:
+                item['DeepSeek状态']='失败'
+                item['DeepSeek错误']=str(error).replace(secret,'[redacted]')
+                log('DeepSeek 自动优化失败，请检查批次记录。')
+            persist()
+
         # Reload limits while listening, so settings apply without restarting jobs.
         settings=home/'自动工作.local.json'
         if settings.is_file():
