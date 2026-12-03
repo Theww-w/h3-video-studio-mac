@@ -127,3 +127,34 @@ def enqueue_download(source, root, url):
     clean=urlunsplit((parsed.scheme,parsed.netloc,parsed.path,'',''))
     metadata.write_text(json.dumps({'来源':clean,'sha256':checksum},ensure_ascii=False,indent=2),encoding='utf-8')
     return target
+
+
+def optimize_spoken_prompt(template, key, notes=''):
+    """One request edits only recognized narration spans. All other bytes stay fixed."""
+    pattern=r'(?<=<d>\[Chinese\] )[^<]+(?=</d>)|(?<=Spoken line )[^\n]+?(?= [A-Za-z]|\n|$)'
+    spans=list(re.finditer(pattern,template))
+    if not spans:
+        raise ValueError('模板未找到可替换口播段，固定场景未修改。')
+    lines=[match.group() for match in spans]
+    body={'model':os.environ.get('DEEPSEEK_MODEL','deepseek-flash'),
+          'thinking':{'type':'disabled'},'max_tokens':2000,
+          'response_format':{'type':'json_object'},
+          'messages':[{'role':'system','content':'优化视频口播的自然度和清晰度。返回 JSON，唯一字段 lines 是与输入等长的字符串数组，按原顺序逐句改写。保留品牌、食材、原意和近似字数，不新增卖点，不输出动作和场景。质量备注来自画面抽样，只能作辅助，不代表看过连续视频。'},
+                      {'role':'user','content':json.dumps({'lines':lines,'辅助备注':notes},ensure_ascii=False)}]}
+    request=Request('https://api.deepseek.com/chat/completions',data=json.dumps(body).encode(),
+                    headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'})
+    try:
+        with urlopen(request,timeout=90) as response:
+            result=json.load(response)
+        choice=result['choices'][0]
+        if choice['finish_reason']!='stop':
+            raise ValueError('口播优化输出不完整。')
+        revised=json.loads(choice['message']['content'])['lines']
+        if not isinstance(revised,list) or len(revised)!=len(lines) or any(not isinstance(x,str) or not x.strip() for x in revised):
+            raise ValueError('口播优化段数不匹配。')
+    except (HTTPError,URLError,TimeoutError,KeyError,IndexError,TypeError,json.JSONDecodeError):
+        raise ValueError('DeepSeek 优化请求失败，检查密钥或服务状态。') from None
+    output=template
+    for match,text in reversed(list(zip(spans,revised))):
+        output=output[:match.start()]+text.strip()+output[match.end():]
+    return output
