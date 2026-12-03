@@ -116,7 +116,6 @@ def watch(home, config, stop, log):
         settings=home/'自动工作.local.json'
         if settings.is_file():
             latest=s.read(settings)
-            config['自动提交上限']=latest.get('自动提交上限',0)
             config['同时任务数']=latest.get('同时任务数',1)
         for source in sorted(videos.glob('*')):
             if stop.is_set():
@@ -135,11 +134,6 @@ def watch(home, config, stop, log):
             active=sum(item['状态'] in ('已提交','提交待核对') for item in state.values())
             if active>=max(1,min(3,int(config.get('同时任务数',1)))):
                 break
-            # Budget counts attempts across restarts, including ambiguous submissions.
-            used = sum(item.get('计费尝试', 0) for item in state.values())
-            if used >= config.get('自动提交上限', 0):
-                log('自动提交额度已用完，已有任务继续下载。')
-                continue
             batch = s.run(config['产品'], config['平台'], str(source), source, [product], [],
                           seconds=config['目标秒'], log=log, export=False)
             item = {'状态':'参考包已完成', '批次':str(batch), '计费尝试':0}
