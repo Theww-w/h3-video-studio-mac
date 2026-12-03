@@ -65,7 +65,7 @@ def action_grid(frames, cuts, duration, ranges):
     return [(t,t) for t in times], method
 
 
-def generate_dialogue(key, original, brief):
+def generate_dialogue(key, original, brief, usage_dir=None):
     model = os.environ.get('DEEPSEEK_MODEL', 'deepseek-flash')
     body = {
         'model': model,
@@ -83,6 +83,8 @@ def generate_dialogue(key, original, brief):
     try:
         with urlopen(request, timeout=90) as response:
             result = json.load(response)
+        from costs import record_deepseek
+        record_deepseek(result,usage_dir)
     except HTTPError as error:
         raise ValueError(deepseek_http_message(error.code)) from None
     except (URLError, TimeoutError):
@@ -129,7 +131,7 @@ def enqueue_download(source, root, url):
     return target
 
 
-def optimize_spoken_prompt(template, key, notes=''):
+def optimize_spoken_prompt(template, key, notes='', usage_dir=None):
     """One request edits only recognized narration spans. All other bytes stay fixed."""
     pattern=r'(?<=<d>\[Chinese\] )[^<]+(?=</d>)|(?<=Spoken line )[^\n]+?(?= [A-Za-z]|\n|$)'
     spans=list(re.finditer(pattern,template))
@@ -146,6 +148,8 @@ def optimize_spoken_prompt(template, key, notes=''):
     try:
         with urlopen(request,timeout=90) as response:
             result=json.load(response)
+        from costs import record_deepseek
+        record_deepseek(result,usage_dir)
         choice=result['choices'][0]
         if choice['finish_reason']!='stop':
             raise ValueError('口播优化输出不完整。')
