@@ -1096,6 +1096,34 @@ def gui():
                 win.after(0,completed,None,str(error))
         threading.Thread(target=work,daemon=True).start()
 
+    def regenerate_selected():
+        selection=queue.selection()
+        if len(selection)!=1:
+            return mb.showinfo('重新生成','请选择一条任务。',parent=win)
+        config=read(HOME/'自动工作.local.json')
+        root=Path(config['素材目录'])
+        state=read(root/'自动队列.json')
+        identity=selection[0]
+        item=state[identity]
+        source=Path(item['源文件']) if item.get('源文件') else None
+        if source is None and item.get('批次'):
+            batch=Path(item['批次'])
+            info=read(batch/'记录.json')
+            refs=[batch/name for name in info.get('原片',{}) if Path(name).parts[0]==REF]
+            source=refs[0] if refs else None
+        if source is None or not source.is_file():
+            return mb.showerror('重新生成','找不到这一轮的原视频，请重新上传。',parent=win)
+        if not mb.askyesno('重新生成一版','将为同一视频新建批次，使用当前产品图、固定提示词和工作流，并更换随机种子。旧成片保留，会产生新的生成费用。继续？',parent=win):
+            return
+        try:
+            from regeneration import enqueue
+            job,created=enqueue(root,identity,source,state)
+            status.config(text='新一轮已加入队列，等待抽帧和提交。' if created else '这条视频已有一轮重新生成正在排队或运行。')
+            if monitor_stop is None or monitor_stop.is_set():
+                automatic_work()
+        except (ValueError,OSError) as error:
+            mb.showerror('重新生成',str(error),parent=win)
+
     def cancel_jobs(all_jobs=False):
         from cancellation import request as request_cancel
         path=HOME/'自动工作.local.json'
@@ -1112,6 +1140,8 @@ def gui():
             for source in (root/'对标视频').glob('*'):
                 if source.is_file() and source.suffix.lower() in ('.mp4','.mov','.mkv','.webm'):
                     identities.add(digest(source))
+        if all_jobs:
+            identities.update(path.stem for path in (root/'重新生成请求').glob('*.json'))
         for identity in identities:
             item=state.get(identity,{})
             if item.get('状态')=='已下载' and item.get('DeepSeek状态')=='已完成':
@@ -1559,6 +1589,7 @@ def gui():
     button(input_buttons,'粘贴视频链接',download,'Soft',16).pack(side='left',padx=(0,12))
     document_button=button(input_buttons,'导入链接文档',import_link_document,'Soft',16)
     document_button.pack(side='left')
+    button(controls,'重新生成',regenerate_selected,'Soft').pack(side='left',padx=(0,8))
     button(controls,'取消选中',lambda:cancel_jobs(False),'Soft').pack(side='left',padx=(0,8))
     button(controls,'取消全部',lambda:cancel_jobs(True),'Soft').pack(side='left',padx=(0,8))
     auto_button=button(controls,'自动工作',automatic_work,'Go')
