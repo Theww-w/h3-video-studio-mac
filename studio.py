@@ -192,7 +192,7 @@ def confirm(folder,keys):
         if k in data['建议规则']:
             rules[k]=dict(round=folder.name,text=RULE[k])
     save(p,rules)
-def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,old='',task='',log=print,long_video=False):
+def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,old='',task='',log=print,long_video=False,export=True):
     if not all([product,platform,source,ref]) or len(views) not in (1,3):
         raise ValueError('请填写产品、平台、来源，选 1 条对标和 1 张三视合图或 3 张单图。')
     if not (15<=seconds<=30 and limit>0 and 0<threshold<=100):
@@ -311,7 +311,7 @@ def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,
         except (RuntimeError,ValueError,OSError) as e:
             row['state']='读取失败 '+str(e)
     ranked=sorted((x for x in info['候选'] if x['state']=='合格备选'),key=lambda x:-x['score'])
-    chosen=ranked[:limit]
+    chosen=ranked[:limit] if export else []
     if long_video:
         chosen=[]
         total=0
@@ -350,6 +350,62 @@ def run(product,platform,source,ref,views,clips,seconds=15,limit=2,threshold=50,
     save(folder/'记录.json',info)
     report(folder,info)
     return folder
+
+
+def review_runninghub_download(batch, log=print):
+    task_file = batch/'RunningHub任务.json'
+    if not task_file.is_file():
+        return None
+    task_id = str(read(task_file).get('taskId') or '')
+    if not task_id.isdigit():
+        return None
+    clip = batch/CLIP/f'RunningHub_{task_id}.mp4'
+    if not clip.is_file():
+        return None
+
+    review_file = batch/'RunningHub复核.json'
+    if review_file.is_file():
+        review = read(review_file)
+        previous = batch.parent/review['复核批次']
+        if review['任务ID'] == task_id and (previous/'报告.html').is_file():
+            return previous
+
+    info = read(batch/'记录.json')
+    reference = [batch/path for path in info['原片'] if Path(path).parts[0] == REF]
+    views = sorted(batch/path for path in info['原片'] if Path(path).parts[0] == PRODUCT)
+    if len(reference) != 1 or len(views) not in (1, 3):
+        raise ValueError('原批次缺少对标或产品图，无法自动复核。')
+
+    # Use the configured prompt so correction notes preserve cloud image numbering.
+    local_config = batch/'runninghub.local.json'
+    prompt = ''
+    if local_config.is_file():
+        for binding in read(local_config).get('inputs', []):
+            name = binding.get('textFile')
+            if not name or 'prompt' not in binding.get('fieldName', '').lower():
+                continue
+            path = (batch/name).resolve()
+            if path.is_relative_to(batch.resolve()) and path.is_file():
+                prompt = path.read_text(encoding='utf-8-sig')
+                break
+
+    log(f'正在本机复核 RunningHub 任务 {task_id}…')
+    result = run(info['产品'], info['平台'], info['来源及许可'], reference[0], views,
+                 [clip], seconds=info['目标秒'], threshold=info['门槛'],
+                 old=prompt, task=task_id, log=log, export=False)
+    temp = review_file.with_suffix('.tmp')
+    save(temp, {'任务ID':task_id, '复核批次':result.name})
+    temp.replace(review_file)
+    return result
+
+
+def log_runninghub_review(batch, log):
+    try:
+        result = review_runninghub_download(batch, log)
+        if result:
+            log(f'本机复核报告：{result/"报告.html"}')
+    except (RuntimeError, ValueError, OSError, KeyError) as error:
+        log(f'生成原片已保存，本机复核失败：{error}')
 
 
 def watch_reference_folder(folder,product,platform,views,seconds,stop,log,cloud=None,downloads=False):
@@ -392,6 +448,7 @@ def watch_reference_folder(folder,product,platform,views,seconds,stop,log,cloud=
                 if any((batch/CLIP).glob('RunningHub_*.mp4')):
                     pending.pop(batch)
                     log('已下载成片 '+batch.name)
+                    log_runninghub_review(batch,log)
                 elif result.returncode and 'RunningHub 返回错误码' in result.stderr:
                     pending.pop(batch)
                     log('云端任务未完成：'+result.stderr.strip())
@@ -443,6 +500,8 @@ def watch_reference_folder(folder,product,platform,views,seconds,stop,log,cloud=
                     else:
                         if not any((batch/CLIP).glob('RunningHub_*.mp4')):
                             pending[batch]=key
+                        else:
+                            log_runninghub_review(batch,log)
                         log(result.stdout.strip().splitlines()[-1])
                 else:
                     log('参考包已保存 '+batch.name)
@@ -1019,6 +1078,11 @@ def gui():
                     result=subprocess.run(args,env={**os.environ,'RUNNINGHUB_API_KEY':key},
                                           capture_output=True,encoding='utf-8',errors='replace')
                     message='\n'.join(part.strip() for part in (result.stdout,result.stderr) if part.strip())
+                    if result.returncode == 0:
+                        review_messages = []
+                        log_runninghub_review(batch, review_messages.append)
+                        if review_messages:
+                            message += '\n'+review_messages[-1]
                     win.after(0,completed,message or '未返回任务结果。',result.returncode!=0)
                 except OSError as error:
                     win.after(0,completed,str(error),True)
