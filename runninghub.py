@@ -24,7 +24,7 @@ def post(host, key, action, fields, path=None):
         payload+=path.read_bytes()+f'\r\n--{boundary}--\r\n'.encode()
         content_type=f'multipart/form-data; boundary={boundary}'
     route=action if action.startswith('/') else f'/task/openapi/{action}'
-    stage={'/api/openapi/getJsonApiFormat':'核对云端工作流','upload':'上传参考图','create':'提交生成','outputs':'查询任务'}[action]
+    stage={'/api/openapi/getJsonApiFormat':'核对云端工作流','upload':'上传参考图','create':'提交生成','outputs':'查询任务','/openapi/v2/query':'查询用量'}[action]
     request=Request(f'https://{host}{route}',payload,
                     {'Authorization':f'Bearer {key}','Content-Type':content_type})
     try:
@@ -141,6 +141,11 @@ def fetch(batch, host, key, task_id, node, wait):
             print('任务仍在排队或运行，之后可执行 resume。')
             return None
         time.sleep(10)
+    try:
+        usage=post(host,key,'/openapi/v2/query',{'taskId':task_id})
+        (batch/'云端状态.json').write_text(json.dumps(usage,ensure_ascii=False,indent=2),encoding='utf-8')
+    except (ValueError,OSError):
+        pass
     videos=[item for item in outputs if str(item.get('nodeId'))==node and item.get('fileType','').lower()=='mp4']
     if len(videos)!=1:
         raise ValueError('输出节点没有唯一的 MP4，请在 RunningHub 核对任务结果及节点。')
