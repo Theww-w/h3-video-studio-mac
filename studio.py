@@ -805,7 +805,7 @@ def gui():
     left=card(0,'批次信息')
     right=card(1,'导入素材')
     fields=[]
-    for i,t in enumerate(['产品名称或型号','目标平台','对标链接或作者及授权依据','任务 ID   ·   选填，仅存档'],1):
+    for i,t in enumerate(['产品名称或型号','目标平台','对标来源链接 · 选填','任务 ID   ·   选填，仅存档'],1):
         row=panel(left)
         row.grid(row=i,sticky='ew',pady=3)
         label(row,t,13,muted).pack(fill='x',pady=(0,4))
@@ -827,9 +827,6 @@ def gui():
             if i in (0,3) and len(files)!=1: return mb.showerror('文件数量','此项只选一个文件。')
             setfiles(i,files)
     def download():
-        if not allowed.get():
-            mb.showinfo('素材授权','请先勾选你有权下载和使用此素材。')
-            return
         url=simpledialog.askstring('从链接下载对标','粘贴视频网页链接或媒体文件链接',parent=win)
         if not url or not url.strip():
             return
@@ -845,12 +842,20 @@ def gui():
                 return
             setfiles(0,[path])
             fields[2].set(url.strip())
-            status.config(text='对标已下载并选中。')
+            status.config(text='对标已下载并进入自动目录。')
+            if monitor_stop is None or monitor_stop.is_set():
+                automatic_work()
         def work():
             folder=ROOT/'链接下载'/datetime.now().strftime('%Y%m%d-%H%M%S-%f')/REF
             try:
                 path=download_reference(url,folder,HOME/'runtime')
                 probe(path)
+                config_path=HOME/'自动工作.local.json'
+                if config_path.is_file():
+                    config=read(config_path)
+                    if config.get('素材目录'):
+                        from studio_extensions import enqueue_download
+                        path=enqueue_download(path,Path(config['素材目录']),url.strip())
                 win.after(0,completed,path,None)
             except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as error:
                 win.after(0,completed,None,str(error))
@@ -880,9 +885,7 @@ def gui():
         params.append(v)
         ttk.Entry(group,textvariable=v,width=4,justify='center',font=font(15,True)).pack(side='left',padx=7)
         label(group,unit,13,muted).pack(side='left')
-    allowed=tk.BooleanVar()
     long_video=tk.BooleanVar()
-    ttk.Checkbutton(box,text=' 我确认所选素材均获准在此电脑使用',variable=allowed).grid(row=2,columnspan=2,sticky='w')
     ttk.Checkbutton(box,text='拼接 2–3 分钟长片',variable=long_video).grid(row=2,column=1,sticky='e')
     bar=panel(box,base)
     bar.grid(row=3,columnspan=2,sticky='ew',pady=(10,0))
@@ -917,7 +920,6 @@ def gui():
         try:
             if mode=='demo': args=demo()
             else:
-                if not allowed.get(): raise ValueError('请先确认素材使用权限。')
                 if not paths[0] or (mode=='mix' and not paths[2]): raise ValueError('请选择对标和所需候选。')
                 p,t,s,task=[v.get().strip() for v in fields]
                 old=paths[3][0].read_text('utf-8-sig') if paths[3] else ''
@@ -941,8 +943,8 @@ def gui():
             status.config(text='正在停止监听，已发起的任务可续查。')
             return
         product,platform=(v.get().strip() for v in fields[:2])
-        if not product or not platform or len(paths[1]) not in (1,3) or not allowed.get():
-            mb.showerror('批量监听','请填写产品、平台，选择三视图并确认素材授权。',parent=win)
+        if not product or not platform or len(paths[1]) not in (1,3):
+            mb.showerror('批量监听','请填写产品、平台，选择三视图。',parent=win)
             return
         use_downloads=mb.askyesnocancel('视频来源','监听工作站的「链接下载」目录？\n选「否」可监听你自己的文件夹。',parent=win)
         if use_downloads is None:
@@ -989,7 +991,7 @@ def gui():
             key=os.environ.get('RUNNINGHUB_API_KEY') or simpledialog.askstring('RunningHub','输入 API 密钥，仅用于本轮',show='*',parent=win)
             if not key:
                 return
-            if not mb.askyesno('开启自动上传',f'目录内符合条件的视频将自动处理并最多提交 {limit} 条，可能消耗额度。确认这些文件都可以上传？',parent=win):
+            if not mb.askyesno('开启自动上传',f'目录内符合条件的视频将自动处理并最多提交 {limit} 条，可能消耗额度。开始批量生成？',parent=win):
                 return
             cloud=(config,key,limit)
         monitor_stop=threading.Event()
@@ -1189,7 +1191,7 @@ def gui():
                     mb.showerror('RunningHub','请核对工作流 ID、MP4 输出节点和实例规格。',parent=form)
                     return
                 if not mb.askyesno('提交一条生成',
-                    f'将上传产品图和对标 12 宫格，并使用「{prompt_file}」提交一条，可能消耗额度。确认你有权上传这两张图并继续？',parent=form):
+                    f'将上传产品图和对标 12 宫格，并使用「{prompt_file}」提交一条，可能消耗额度。继续提交？',parent=form):
                     return
                 save(local,{'host':host,'workflowId':workflow,'outputNode':output,'instanceType':tier,'inputs':bindings})
                 args+=['--config',str(local)]
