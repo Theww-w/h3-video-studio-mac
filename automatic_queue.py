@@ -43,6 +43,19 @@ def watch(home, config, stop, log):
         temp.replace(state_path)
 
     while not stop.is_set():
+        from task_cleanup import delete
+        for path in (root/'删除请求').glob('*.json'):
+            identity=path.stem
+            if identity in state:
+                try:
+                    delete(home,root,identity,state)
+                    persist()
+                    log('任务及本地文件已清理。')
+                except (ValueError,OSError) as error:
+                    state[identity]['删除错误']=str(error)
+                    persist()
+                    log('任务未删除：'+str(error))
+            path.unlink(missing_ok=True)
         for identity,item in state.items():
             if not marker(root,identity).is_file():
                 continue
@@ -154,11 +167,14 @@ def watch(home, config, stop, log):
             snapshots[source] = signature
             if previous != signature:
                 continue
-            checksum = requested_id or s.digest(source)
+            source_hash=s.digest(source)
+            if requested_id is None and (root/'已删除源'/f'{source_hash}.json').is_file():
+                continue
+            checksum = requested_id or source_hash
             if marker(root,checksum).is_file() and checksum not in state:
                 state[checksum]={'状态':'已取消','批次':'','计费尝试':0,'DeepSeek状态':'已取消','源文件':str(source)}
                 persist()
-            if checksum in state and state[checksum]['状态'] not in ('等待处理','待完善模板'):
+            if checksum in state and state[checksum]['状态'] not in ('等待处理','待完善模板','待DeepSeek密钥'):
                 continue
             if checksum not in state:
                 state[checksum]={'状态':'等待处理','批次':'','源文件':str(source),'计费尝试':0,'创建时间':time.time()}
@@ -172,22 +188,34 @@ def watch(home, config, stop, log):
             cloud=s.read(mapping_path)
             template_file=latest.get('固定模板配置')
             rendered=None
+            guide=None
+            prompt_key=''
             if template_file:
-                from locked_template import render
-                try:
-                    rendered=render(template_file)
-                except ValueError as error:
-                    item['状态']='待完善模板'
-                    item['错误']=str(error)
+                template_config=s.read(Path(template_file))
+                guide=(Path(template_file).parent/template_config['文件']).read_text('utf-8')
+                import hashlib
+                if hashlib.sha256(guide.encode()).hexdigest()!=template_config['SHA256']:
+                    item['状态']='处理失败'
+                    item['错误']='提示词规范原文校验失败。'
                     persist()
-                    log(str(error))
+                    continue
+                prompt_key=os.environ.get('DEEPSEEK_API_KEY','')
+                if not prompt_key:
+                    credential=subprocess.run(['/usr/bin/security','find-generic-password','-s','H3Studio.DeepSeek','-a',os.environ.get('USER','user'),'-w'],capture_output=True,text=True)
+                    prompt_key=credential.stdout.strip() if credential.returncode==0 else ''
+                if not prompt_key:
+                    item['状态']='待DeepSeek密钥'
+                    persist()
                     continue
             item['状态']='准备素材'
             item['开始时间']=time.time()
             persist()
+            def batch_ready(folder):
+                item['批次']=str(folder)
+                persist()
             try:
                 batch = s.run(config['产品'], config['平台'], str(source), source, [product], [],
-                              seconds=config['目标秒'], old=rendered or '', log=log, export=False)
+                              seconds=config['目标秒'], old=rendered or '', log=log, export=False,on_batch=batch_ready)
             except Exception as error:
                 item.update({'状态':'处理失败','错误':str(error),'完成时间':time.time()})
                 persist()
@@ -218,6 +246,19 @@ def watch(home, config, stop, log):
                     local['graphFile'] = f'{s.PACK}/自动工作流.json'
                 bindings = []
                 duration, _ = s.probe(source)
+                _,segments=s.scan(source,duration)
+                grid_count=sum(b.get('autoSource')=='grid' for b in cloud['inputs'])
+                if grid_count:
+                    while len(segments)<grid_count:
+                        longest=max(range(len(segments)),key=lambda i:segments[i][1]-segments[i][0])
+                        a,b=segments[longest];middle=(a+b)/2
+                        segments[longest:longest+1]=[(a,middle),(middle,b)]
+                    if len(segments)>grid_count:
+                        import numpy as np
+                        groups=np.array_split(np.arange(len(segments)),grid_count)
+                        segments=[(segments[int(group[0])][0],segments[int(group[-1])][1]) for group in groups]
+                grid_index=0
+                grid_times=[]
                 for index, binding in enumerate(cloud['inputs']):
                     binding = dict(binding)
                     role = binding.pop('autoSource', None)
@@ -235,6 +276,11 @@ def watch(home, config, stop, log):
                         shutil.copy2(src,dest)
                         binding['file']=dest.relative_to(batch).as_posix()
                     elif role == 'grid':
+                        start,end=segments[grid_index]
+                        grid_index+=1
+                        interval=[start/duration,end/duration]
+                        grid_times.append({'图片':index+1,'开始秒':start,'结束秒':end})
+                        s.save(pack/'自动宫格时间.json',grid_times)
                         grid = Image.new('RGB', (1920,1080), 'black')
                         for frame_index in range(12):
                             at = duration*(interval[0]+(interval[1]-interval[0])*(frame_index+.5)/12)
@@ -249,6 +295,24 @@ def watch(home, config, stop, log):
                         grid.save(dest)
                         binding['file']=dest.relative_to(batch).as_posix()
                     elif role == 'prompt':
+                        if guide is not None and rendered is None:
+                            if marker(root,checksum).is_file():
+                                raise ValueError('已请求取消，停止编写提示词。')
+                            from video_prompt import local_transcripts,source_prompt
+                            item['状态']='DeepSeek编写提示词'
+                            item['提示词状态']='分析原视频'
+                            persist()
+                            log('本机提取原视频字幕和语音，准备独立分镜…')
+                            evidence=local_transcripts(source,batch)
+                            evidence['动作宫格时间']=s.read(pack/'自动宫格时间.json') if (pack/'自动宫格时间.json').is_file() else []
+                            item['提示词状态']='请求已发起'
+                            persist()
+                            rendered,plan=source_prompt(guide,evidence,[batch/b['file'] for b in bindings if 'file' in b],
+                                                       config['目标秒'],prompt_key,batch/'费用',brand=latest.get('品牌','小顽意'))
+                            s.write(pack/'本视频专属提示词.txt',rendered)
+                            s.save(pack/'本视频分镜.json',plan)
+                            item['提示词状态']='已完成'
+                            persist()
                         prompt=rendered if rendered is not None else (mapping_path.parent/binding['textFile']).read_text('utf-8')
                         dest=pack/'自动提交提示词.txt'
                         s.write(dest,prompt)
