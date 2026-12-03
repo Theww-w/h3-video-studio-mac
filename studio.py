@@ -826,6 +826,24 @@ def gui():
         if files:
             if i in (0,3) and len(files)!=1: return mb.showerror('文件数量','此项只选一个文件。')
             setfiles(i,files)
+            if i==0:
+                config_path=HOME/'自动工作.local.json'
+                if config_path.is_file() and read(config_path).get('素材目录'):
+                    def ingest():
+                        try:
+                            from studio_extensions import enqueue_download
+                            config=read(config_path)
+                            probe(Path(files[0]))
+                            target=enqueue_download(Path(files[0]),Path(config['素材目录']),Path(files[0]).as_uri())
+                            def ready():
+                                setfiles(0,[target])
+                                status.config(text='本地视频已加入自动队列')
+                                if monitor_stop is None or monitor_stop.is_set():
+                                    automatic_work()
+                            win.after(0,ready)
+                        except Exception as error:
+                            win.after(0,mb.showerror,'自动导入',str(error))
+                    threading.Thread(target=ingest,daemon=True).start()
     def download():
         url=simpledialog.askstring('从链接下载对标','粘贴视频网页链接或媒体文件链接',parent=win)
         if not url or not url.strip():
@@ -1079,6 +1097,16 @@ def gui():
                 status.config(text=f'批量设置已保存：同时 {parallel} 条，累计上限 {total} 条。')
             except (ValueError,OSError) as error:
                 mb.showerror('批量设置',str(error),parent=form)
+        def configure_deepseek():
+            secret=simpledialog.askstring('DeepSeek 自动优化','输入 DeepSeek API 密钥，保存到本机钥匙串。生成片下载后自动优化口播稿。',show='*',parent=form)
+            if not secret:
+                return
+            result=subprocess.run(['/usr/bin/security','add-generic-password','-U','-s','H3Studio.DeepSeek','-a',os.environ.get('USER','user'),'-w',secret],capture_output=True)
+            if result.returncode:
+                mb.showerror('DeepSeek','钥匙串保存失败。',parent=form)
+            else:
+                mb.showinfo('DeepSeek','已保存，之后自动优化。',parent=form)
+        ttk.Button(form,text='配置 DeepSeek 密钥',command=configure_deepseek,style='Soft.TButton').pack(anchor='w',pady=(16,0))
         ttk.Button(form,text='保存设置',command=apply,style='Go.TButton').pack(anchor='e',pady=(20,0))
 
     def automatic_work():
