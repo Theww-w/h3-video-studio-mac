@@ -10,6 +10,7 @@ from pathlib import Path
 
 def watch(home, config, stop, log):
     import studio as s
+    from cancellation import marker,cloud_state
     home = Path(home)
     root = Path(config['素材目录'])
     state_path = root/'自动队列.json'
@@ -42,6 +43,20 @@ def watch(home, config, stop, log):
         temp.replace(state_path)
 
     while not stop.is_set():
+        for identity,item in state.items():
+            if not marker(root,identity).is_file():
+                continue
+            item['DeepSeek状态']='已取消'
+            if item['状态'] in ('已取消','云端已完成，后续已取消','云端失败'):
+                continue
+            try:
+                item['状态'],item['已发送云端取消']=cloud_state(item['批次'],key,item.get('已发送云端取消',False))
+                item.pop('取消错误',None)
+            except Exception as error:
+                item['状态']='取消待核对'
+                item['取消错误']=str(error).replace(key,'[redacted]')
+            persist()
+
         if state_path.is_file():
             saved=s.read(state_path)
             for checksum,item in state.items():
@@ -80,7 +95,9 @@ def watch(home, config, stop, log):
                     s.log_runninghub_review(batch, log)
                 persist()
 
-        for item in state.values():
+        for identity,item in state.items():
+            if marker(root,identity).is_file():
+                continue
             if item['状态']!='已下载' or item.get('DeepSeek状态') in ('已完成','失败','请求已发起'):
                 continue
             secret=os.environ.get('DEEPSEEK_API_KEY','')
@@ -103,6 +120,10 @@ def watch(home, config, stop, log):
                 item['DeepSeek状态']='请求已发起'
                 persist()
                 revised=optimize_spoken_prompt(template,secret,usage_dir=batch/'费用')
+                if marker(root,identity).is_file():
+                    item['DeepSeek状态']='已取消'
+                    persist()
+                    continue
                 s.write(batch/s.PACK/'DeepSeek下一版提示词.txt',revised)
                 item['DeepSeek状态']='已完成'
                 log('DeepSeek 下一版提示词已保存，动作场景文字保持锁定。')
@@ -129,14 +150,17 @@ def watch(home, config, stop, log):
             if previous != signature:
                 continue
             checksum = s.digest(source)
+            if marker(root,checksum).is_file() and checksum not in state:
+                state[checksum]={'状态':'已取消','批次':'','计费尝试':0,'DeepSeek状态':'已取消','源文件':str(source)}
+                persist()
             if checksum in state:
                 continue
-            active=sum(item['状态'] in ('已提交','提交待核对') for item in state.values())
+            active=sum(item['状态'] in ('已提交','提交待核对','取消中','取消待核对') for item in state.values())
             if active>=max(1,min(3,int(config.get('同时任务数',1)))):
                 break
             batch = s.run(config['产品'], config['平台'], str(source), source, [product], [],
                           seconds=config['目标秒'], log=log, export=False)
-            item = {'状态':'参考包已完成', '批次':str(batch), '计费尝试':0}
+            item = {'状态':'参考包已完成', '批次':str(batch), '计费尝试':0, '源文件':str(source)}
             state[checksum] = item
             persist()
             try:
@@ -186,7 +210,12 @@ def watch(home, config, stop, log):
                         binding['file']=dest.relative_to(batch).as_posix()
                     bindings.append(binding)
                 local['inputs']=bindings
+                local['cancelFile']=str(marker(root,checksum))
                 s.save(batch/'runninghub.local.json',local)
+                if marker(root,checksum).is_file():
+                    item['状态']='已取消'
+                    persist()
+                    continue
                 item['状态']='提交待核对'
                 item['计费尝试']=1
                 persist()
@@ -194,7 +223,7 @@ def watch(home, config, stop, log):
                 if (batch/'RunningHub任务.json').exists():
                     item['状态']='已提交'
                 elif code:
-                    item['状态']='提交失败'
+                    item['状态']='已取消' if marker(root,checksum).is_file() else '提交失败'
                 persist()
             except Exception as error:
                 item['状态']='处理失败'
