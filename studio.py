@@ -767,10 +767,11 @@ def gui():
             for identity,item in items.items():
                 current.add(identity)
                 folder=Path(item['批次'])
-                queue_paths[identity]=folder
+                if item.get('批次'):
+                    queue_paths[identity]=folder
                 metadata=folder/'记录.json'
                 data=read(metadata) if metadata.is_file() else {}
-                source=data.get('来源及许可',folder.name)
+                source=item.get('源文件') or data.get('来源及许可',folder.name)
                 source=Path(source).name
                 values=(source,item.get('状态','等待处理'),item.get('DeepSeek状态','等待视频完成'))
                 if queue.exists(identity):
@@ -784,7 +785,7 @@ def gui():
             from costs import summary as cost_summary
             rates_file=HOME/'费用设置.local.json'
             rates=read(rates_file) if rates_file.is_file() else {}
-            batches={Path(item['批次']) for item in items.values()}
+            batches={Path(item['批次']) for item in items.values() if item.get('批次')}
             batches.update(path.parent for path in HOME.rglob('费用') if path.is_dir())
             cost=cost_summary(batches,rates)
             note='（估算，含待核对项目）' if cost['待核对'] else '（按配置单价估算）'
@@ -1094,6 +1095,31 @@ def gui():
             except Exception as error:
                 win.after(0,completed,None,str(error))
         threading.Thread(target=work,daemon=True).start()
+
+    def cancel_jobs(all_jobs=False):
+        from cancellation import request as request_cancel
+        path=HOME/'自动工作.local.json'
+        config=read(path) if path.is_file() else {}
+        if not config.get('素材目录'):
+            return
+        root=Path(config['素材目录'])
+        record=root/'自动队列.json'
+        state=read(record) if record.is_file() else {}
+        identities=set(state) if all_jobs else set(queue.selection())
+        if not identities and not all_jobs:
+            return mb.showinfo('取消任务','先选择要取消的任务。',parent=win)
+        if all_jobs:
+            for source in (root/'对标视频').glob('*'):
+                if source.is_file() and source.suffix.lower() in ('.mp4','.mov','.mkv','.webm'):
+                    identities.add(digest(source))
+        for identity in identities:
+            item=state.get(identity,{})
+            if item.get('状态')=='已下载' and item.get('DeepSeek状态')=='已完成':
+                continue
+            request_cancel(root,identity)
+        status.config(text='已请求取消。云端任务会核对取消结果，已经完成的文件会保留。')
+        if monitor_stop is None or monitor_stop.is_set():
+            automatic_work()
 
     def cost_settings():
         from decimal import Decimal, InvalidOperation
@@ -1533,6 +1559,8 @@ def gui():
     button(input_buttons,'粘贴视频链接',download,'Soft',16).pack(side='left',padx=(0,12))
     document_button=button(input_buttons,'导入链接文档',import_link_document,'Soft',16)
     document_button.pack(side='left')
+    button(controls,'取消选中',lambda:cancel_jobs(False),'Soft').pack(side='left',padx=(0,8))
+    button(controls,'取消全部',lambda:cancel_jobs(True),'Soft').pack(side='left',padx=(0,8))
     auto_button=button(controls,'自动工作',automatic_work,'Go')
     auto_button.pack(side='left',padx=(8,0))
     watch_button=button(bar,'批量监听',batch_watch,'Go')
