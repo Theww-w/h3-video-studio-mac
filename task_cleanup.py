@@ -44,6 +44,7 @@ def delete(home, root, identity, state):
             checksum=hashlib.file_digest(stream,'sha256').hexdigest()
     # Keep small usage records so deleting videos does not reset the cost total.
     if batch and batch.is_dir():
+        protect_configuration(home,batch)
         archive=home/'费用归档'/identity
         (archive/'费用').mkdir(parents=True,exist_ok=True)
         for name in ('RunningHub任务.json','云端状态.json'):
@@ -86,3 +87,39 @@ def delete(home, root, identity, state):
     for folder in ('重新生成请求','取消请求'):
         (root/folder/f'{identity}.json').unlink(missing_ok=True)
     del state[identity]
+
+
+def protect_configuration(home, batch):
+    import uuid
+    home=Path(home).resolve()
+    batch=Path(batch).resolve()
+    path=Path(home)/'自动工作.local.json'
+    if not path.is_file():
+        return
+    config=json.loads(path.read_text('utf-8'))
+    cloud_path=Path(config.get('云端配置',''))
+    if not cloud_path.is_file():
+        return
+    cloud=json.loads(cloud_path.read_text('utf-8'))
+    assets=Path(home)/'运行配置素材'
+    assets.mkdir(exist_ok=True)
+
+    def preserve(value, base):
+        original=(base/value).resolve()
+        if original.is_file() and original.is_relative_to(batch):
+            target=assets/(uuid.uuid4().hex+original.suffix)
+            shutil.copy2(original,target)
+            return str(target)
+        return value
+
+    if cloud.get('graphFile'):
+        cloud['graphFile']=preserve(cloud['graphFile'],cloud_path.parent)
+    for binding in cloud.get('inputs',[]):
+        for field in ('file','textFile'):
+            if field in binding:
+                binding[field]=preserve(binding[field],cloud_path.parent)
+    for field in ('Logo细节图','产品合图'):
+        if config.get(field):
+            config[field]=preserve(config[field],Path(home))
+    cloud_path.write_text(json.dumps(cloud,ensure_ascii=False,indent=2),encoding='utf-8')
+    path.write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding='utf-8')
