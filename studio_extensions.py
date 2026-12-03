@@ -114,6 +114,7 @@ def enqueue_download(source, root, url):
     destination.mkdir(parents=True,exist_ok=True)
     with source.open('rb') as stream:
         checksum=hashlib.file_digest(stream,'sha256').hexdigest()
+    (Path(root)/'已删除源'/f'{checksum}.json').unlink(missing_ok=True)
     target=destination/(checksum[:16]+source.suffix.lower())
     if not target.exists():
         temporary=destination/(uuid.uuid4().hex+'.part')
@@ -127,7 +128,11 @@ def enqueue_download(source, root, url):
     from urllib.parse import urlsplit,urlunsplit
     parsed=urlsplit(url)
     clean=urlunsplit((parsed.scheme,parsed.netloc,parsed.path,'',''))
-    metadata.write_text(json.dumps({'来源':clean,'sha256':checksum},ensure_ascii=False,indent=2),encoding='utf-8')
+    data={'来源':clean,'sha256':checksum}
+    cache_root=Path(__file__).resolve().parent/'批次'/'链接下载'
+    if source.resolve().is_relative_to(cache_root):
+        data['自动下载缓存']=str(source.resolve())
+    metadata.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
     return target
 
 
