@@ -13,7 +13,7 @@ def clock(seconds):
 
 def elapsed(item, now=None):
     now=time.time() if now is None else now
-    start=item.get('开始时间')
+    start=item.get('提交时间',item.get('开始时间'))
     if start is not None:
         end=item.get('完成时间',now)
         return clock(end-start)
@@ -26,4 +26,7 @@ def elapsed(item, now=None):
             seconds=(data.get('usage') or {}).get('taskCostTime')
             if seconds is not None:
                 return '云端 '+clock(float(seconds))
+        record=Path(item['批次'])/'RunningHub任务.json'
+        if record.is_file() and item.get('状态') in ('已提交','提交待核对','取消中','取消待核对'):
+            return '提交后 '+clock(now-record.stat().st_mtime)
     return '—'
