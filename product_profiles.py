@@ -1,7 +1,7 @@
 """Local product profiles never contain API credentials."""
 import json,shutil,time
 from pathlib import Path
-FIELDS=['产品分类','产品型号','视频类型','创作允许重新设计','九图模式','九图产品图','九图酒瓶图','九图Logo图','水果参考图库','产品','平台','素材目录','产品图片','产品合图','Logo细节图','固定模板配置','固定图文批次','固定参考图','创作参考图片','创作要求','创作功能规则','创作参考视频','创作指定秒数']
+FIELDS=['随机20到30秒','固定分镜指定文件','固定分镜说明','产品分类','产品型号','视频类型','创作允许重新设计','九图模式','九图产品图','九图酒瓶图','九图Logo图','水果参考图库','产品','平台','素材目录','产品图片','产品合图','Logo细节图','固定模板配置','固定图文批次','固定参考图','创作参考图片','创作要求','创作功能规则','创作参考视频','创作指定秒数']
 def save_profile(home,name,config):
  folder=Path(home)/'产品方案'/name;folder.mkdir(parents=True,exist_ok=True)
  data={k:config[k] for k in FIELDS if k in config}

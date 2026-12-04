@@ -1995,8 +1995,8 @@ def gui():
         brief=tk.StringVar(value=config.get('创作要求','大冬瓜削皮，正常接触、滑动和薄皮分离。设计有吸引力但不夸大的口播。'))
         ttk.Entry(form,textvariable=brief,width=65).pack(fill='x')
         label(form,'视频时长',14,ink).pack(anchor='w',pady=(12,4))
-        seconds_mode=tk.StringVar(value='指定秒数' if config.get('创作指定秒数') else 'AI自动安排')
-        ttk.Combobox(form,textvariable=seconds_mode,values=['AI自动安排','指定秒数'],state='readonly').pack(anchor='w')
+        seconds_mode=tk.StringVar(value='随机20–30秒' if config.get('随机20到30秒') else '指定秒数' if config.get('创作指定秒数') else 'AI自动安排')
+        ttk.Combobox(form,textvariable=seconds_mode,values=['随机20–30秒','AI自动安排','指定秒数'],state='readonly').pack(anchor='w')
         seconds_var=tk.StringVar(value=str(config.get('创作指定秒数') or 10))
         ttk.Spinbox(form,from_=1,to=30,increment=1,textvariable=seconds_var,width=12).pack(anchor='w',pady=6)
         label(form,'指定1–30秒；改变固定版时长会重新优化镜头与口播，旧版保留。',12,muted).pack(anchor='w')
@@ -2010,8 +2010,9 @@ def gui():
                 from creative_versions import duration_setting
                 seconds=duration_setting({'创作指定秒数':seconds_var.get() if seconds_mode.get()=='指定秒数' else None})
             except ValueError as error:return mb.showerror('创作时长',str(error),parent=form)
+            if provider.get()!='RunningHub' and seconds_mode.get()=='随机20–30秒':return mb.showerror('时长','20–30秒随机目前用于RunningHub H3；豆包2.0请选择4–15秒。',parent=form)
             if provider.get() in ('豆包API','豆包网页登录') and seconds is not None and (not 4<=seconds<=15 or seconds!=int(seconds)):return mb.showerror('豆包时长','Seedance 2.0请选择4–15整数秒；AI自动默认10秒。',parent=form)
-            current=read(HOME/'自动工作.local.json');current.update({'视频生成渠道':provider.get(),'豆包账号模型':account_model.get(),'豆包模型':model.get().strip(),'创作参考视频':reference.get(),'创作参考图片':images,'创作要求':brief.get(),'创作允许重新设计':unlock.get(),'创作指定秒数':seconds});
+            current=read(HOME/'自动工作.local.json');current.update({'随机20到30秒':seconds_mode.get()=='随机20–30秒','视频生成渠道':provider.get(),'豆包账号模型':account_model.get(),'豆包模型':model.get().strip(),'创作参考视频':reference.get(),'创作参考图片':images,'创作要求':brief.get(),'创作允许重新设计':unlock.get(),'创作指定秒数':seconds});
             if images_changed[0]:current['九图模式']=False
             save(HOME/'自动工作.local.json',current)
             dialog.destroy()
@@ -2112,7 +2113,8 @@ def gui():
     label(creative_row,'AI创作 → AI看成片 → 优化或固定',13,muted).pack(side='left')
     from product_profiles import catalog,VIDEO_TYPES
     profile_name=tk.StringVar(value=read(HOME/'自动工作.local.json').get('当前产品方案','削皮器'))
-    product_row=panel(input_area);product_row.pack(fill='x',pady=(12,0))
+    from scroll_toolbar import create as scroll_toolbar
+    product_row=scroll_toolbar(input_area,base)
     category_var=tk.StringVar();model_var=tk.StringVar();type_var=tk.StringVar()
     selectors=[]
     for title,variable,width in [('产品分类',category_var,12),('产品型号',model_var,22),('视频类型',type_var,13)]:
@@ -2143,6 +2145,31 @@ def gui():
         from waiting_game import open_game
         open_game(win)
     button(product_row,'等候小游戏',waiting_game,'Soft').pack(side='left',padx=6)
+    def join_finished():
+        selected=[queue_paths[k] for k in queue.selection() if k in queue_paths]
+        clips=[]
+        if selected:
+            from creative_versions import video
+            clips=[video(Path(p)) for p in selected];clips=[p for p in clips if p]
+        if not clips:
+            values=fd.askopenfilenames(title='选择要衔接的已生成视频（按选择顺序，保留全部原片）',filetypes=[('视频','*.mp4 *.mov *.mkv *.webm')],parent=win)
+            clips=[Path(p) for p in values]
+        if len(clips)<2:return mb.showinfo('一键衔接','请选择至少两条已完成视频，可在任务列表多选后点击。',parent=win)
+        output=fd.asksaveasfilename(title='保存衔接成片',defaultextension='.mp4',initialfile='衔接成片.mp4',filetypes=[('MP4','*.mp4')],parent=win)
+        if not output:return
+        if Path(output).resolve() in [p.resolve() for p in clips]:return mb.showerror('衔接成片','输出不能覆盖原片。',parent=win)
+        status.config(text=f'正在衔接{len(clips)}条视频，保留原声和全部原片…')
+        def work():
+            try:
+                from finished_join import merge
+                result=merge(clips,Path(output))
+                win.after(0,lambda:status.config(text=f'已衔接完成：{result}'))
+            except Exception as error:
+                message=str(error);win.after(0,lambda:mb.showerror('衔接失败',message,parent=win))
+        threading.Thread(target=work,daemon=True).start()
+    join_button=button(product_row,'一键衔接成片',join_finished,'Soft')
+    join_button.pack(side='left',padx=(0,12),before=product_row.winfo_children()[0])
+
     def save_typed_profile():
         category=simpledialog.askstring('保存三级方案','产品分类，例如削皮器、剪刀、美妆工具',initialvalue=category_var.get(),parent=win)
         if not category:return
@@ -2187,7 +2214,7 @@ def gui():
                 folder=HOME/'产品档案'/uuid.uuid4().hex;folder.mkdir(parents=True)
                 (folder/'固定提示词.txt').write_text(text,encoding='utf-8');save(folder/'模板配置.json',{'文件':'固定提示词.txt','SHA256':hashlib.sha256(text.encode()).hexdigest(),'变量':{}})
                 config=read(HOME/'自动工作.local.json')
-                for key in ['九图产品图','九图酒瓶图','九图Logo图','水果参考图库','固定图文批次','Logo细节图']:config.pop(key,None)
+                for key in ['固定分镜指定文件','固定分镜说明','九图产品图','九图酒瓶图','九图Logo图','水果参考图库','固定图文批次','Logo细节图']:config.pop(key,None)
                 config.update({'九图模式':False,'产品':model,'产品图片':list(images),'固定参考图':list(images),'创作参考图片':list(images),'固定模板配置':str(folder/'模板配置.json'),'创作要求':'按参考图与已确认功能设计自然演示和口播。','创作功能规则':model,'创作参考视频':''})
                 from product_profiles import save_variant,switch
                 identity=save_variant(HOME,category,model,kind,config);switch(HOME,identity)

@@ -19,7 +19,8 @@ def prompt(text):
     if text.startswith(RULES):return text
     text=re.sub(r'<Picture (\d+)>',r'图片\1',text)
     text=re.sub(r'</?d>','',text)
-    return RULES+'\n本版分镜与对白：\n'+text
+    from video_style import PLANNING
+    return RULES+'\n节奏与音乐：\n'+PLANNING+'\n本版分镜与对白：\n'+text
 
 def validate_shots(plan):
     shots=plan.get('shots',[])

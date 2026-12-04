@@ -3,7 +3,7 @@ import random
 import tkinter as tk
 from tkinter import ttk
 
-def open_game(parent):
+def open_snake(parent):
     win=tk.Toplevel(parent);win.title('等候小憩 · 贪吃蛇');win.resizable(False,False);win.configure(bg='#edf7f0')
     note=tk.StringVar();ttk.Label(win,textvariable=note).pack(pady=10)
     board=tk.Canvas(win,width=440,height=360,bg='#e0eee5',highlightthickness=0);board.pack(padx=14)
@@ -44,3 +44,15 @@ def open_game(parent):
         win.destroy()
     win.bind('<KeyPress>',turn);win.protocol('WM_DELETE_WINDOW',close);reset();tick();win.focus_set()
     return win
+
+
+def open_game(parent):
+    menu=tk.Toplevel(parent);menu.title('等候小游戏');menu.configure(bg='#edf7f0');menu.resizable(False,False)
+    ttk.Label(menu,text='等视频时，轻松玩一局',font=('Helvetica',16)).pack(padx=32,pady=(22,14))
+    def snake():open_snake(parent);menu.destroy()
+    def mines():
+        from minesweeper import open_mines
+        open_mines(parent);menu.destroy()
+    ttk.Button(menu,text='贪吃蛇',command=snake).pack(fill='x',padx=32,pady=6)
+    ttk.Button(menu,text='扫雷',command=mines).pack(fill='x',padx=32,pady=(6,22))
+    return menu

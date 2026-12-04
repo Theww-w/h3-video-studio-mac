@@ -34,3 +34,9 @@ workflow.json
 *.part
 *.log
 豆包视频技能.zip
+
+豆包发送包/
+固定分镜/
+*.zip
+*.zip.part
+迁移清单.json

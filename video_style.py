@@ -1,0 +1,5 @@
+"""Shared generation direction for H3 and Doubao; does not retime existing videos."""
+VERSION='light-upbeat-v1'
+PLANNING='''本版采用轻快利落的带货节奏：开头立即展示产品或可见动作，不空等；削皮接触、分离、结果紧凑衔接，减少无动作停留，仍保持正常物理速度与完整开瓶步骤。保留固定时间轴，不加速播放、不用快切掩盖穿模。口播明亮亲切，短句有起伏，优先每秒约3.3–3.8个汉字，服从当前食材与时间窗，不抢读不拖音。加入约105–115 BPM的轻快无歌词背景音乐，可用轻拨弦、木琴和柔和打击乐；节奏清楚但音量低于人声，口播时自动压低，保留真实削皮声与开瓶声。不要低沉悬疑、强烈重低音、歌声或突然音量跳变。'''
+MUSIC='A cheerful, bouncy but gentle instrumental bed around 105–115 BPM, using light acoustic plucks, warm marimba and soft crisp percussion. No vocals, heavy bass, suspense or dramatic hits. Clearly audible underneath the scene but always softer than narration; duck smoothly during speech. Preserve synchronized peeling and cap-release sounds. Keep a steady upbeat pulse through cuts and finish cleanly at the video end.'
+PACE='Keep the demonstration brisk and engaging: reveal the product immediately, begin purposeful motion without idle waiting, connect blade contact, separation and the visible result tightly. Preserve normal physical motion, the fixed timeline and all bottle-opening steps. Do not speed up footage, rush speech, or hide incorrect contact with rapid cuts.'
