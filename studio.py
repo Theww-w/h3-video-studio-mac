@@ -842,7 +842,7 @@ def gui():
     inputs_shell.pack(fill='x',pady=(16,20))
     input_buttons=panel(input_area)
     input_buttons.pack(fill='x')
-    input_hint=label(input_area,'有产品图片即可创作；对标视频选填。点「快速创作」选择图片和生成平台。',13,muted)
+    input_hint=label(input_area,'设置本批生成条数后，点「一键创作」直接生成。使用当前产品图片、提示词和渠道。',13,muted)
     input_hint.pack(anchor='w',pady=(14,0))
     queue_heading=panel(main,base)
     queue_heading.pack(fill='x',pady=(0,12))
@@ -1940,7 +1940,9 @@ def gui():
             batch=create(HOME,reference,images,brief,parent=parent,feedback=feedback,unlock=unlock)
             launch(HOME,batch)
             status.config(text='新版本已入队：DeepSeek策划 → 所选渠道生成 → AI检查当前成片。')
+            return True
         except Exception as error:mb.showerror('一键创作',str(error),parent=win)
+        return False
 
     def unified_settings():
         from unified_settings import open_settings
@@ -2178,8 +2180,49 @@ def gui():
         threading.Thread(target=work,daemon=True).start()
 
     creative_row=panel(input_area)
-    creative_row.pack(fill='x',pady=(12,0))
-    button(creative_row,'快速创作',one_click_creative,'Go',16).pack(side='left')
+    creative_row.pack(fill='x',before=input_buttons,pady=(0,10))
+    def generate_current():
+        from creative_versions import key
+        config=read(HOME/'自动工作.local.json')
+        images=config.get('创作参考图片') or config.get('固定参考图') or config.get('产品图片',[])
+        if not images:
+            return status.config(text='当前方案缺少产品图，请先在「AI一键换产品」保存产品。')
+        if len(images)>9 or any(not Path(p).is_file() for p in images):
+            return status.config(text='当前方案的图片缺失或超过9张，请在「更换图片与提示词」更新。')
+        channel=config.get('视频生成渠道','RunningHub')
+        if channel not in ('RunningHub','豆包API'):
+            return mb.showinfo('选择生成渠道','一键生成支持 RunningHub 和豆包 API。请先在渠道栏选择其中一个。',parent=win)
+        if channel=='RunningHub' and not Path(config.get('云端配置') or '').is_file():
+            return status.config(text='当前产品还没有绑定 RunningHub 工作流，请先在设置中绑定一次。')
+        try:
+            key('DeepSeek')
+            key('Doubao' if channel=='豆包API' else 'RunningHub')
+        except ValueError as error:
+            return status.config(text=str(error)+' 请在 API 连接中心配置。')
+        ref=config.get('创作参考视频') or None
+        if ref and not Path(ref).is_file():
+            return status.config(text='已保存的参考视频找不到，请在创作设置中清空或更换。')
+        try:
+            count=int(batch_count.get())
+            if not 1<=count<=1000:raise ValueError()
+        except ValueError:
+            return status.config(text='本批生成条数请填写1–1000。')
+        config['单击生成条数']=count
+        save(HOME/'自动工作.local.json',config)
+        queued=0
+        for _ in range(count):
+            if not launch_creative(ref,list(images),config.get('创作要求',''),unlock=config.get('创作允许重新设计',False)):
+                break
+            queued+=1
+        status.config(text=f'{channel} 已启动 {queued}/{count} 条任务，请在任务进度查看结果。')
+    batch_count=tk.StringVar(value=str(read(HOME/'自动工作.local.json').get('单击生成条数',1)))
+    batch_controls=panel(input_area)
+    batch_controls.pack(fill='x',before=creative_row,pady=(0,8))
+    label(batch_controls,'本批生成条数',13,ink).pack(side='left')
+    ttk.Spinbox(batch_controls,from_=1,to=1000,textvariable=batch_count,width=6).pack(side='left',padx=8)
+    generate_button=button(creative_row,'一键创作',generate_current,'Go',16)
+    generate_button.pack(side='left')
+    button(creative_row,'快速创作',generate_current,'Soft').pack(side='left',padx=6)
     def open_lazy_mode():
         current=read(HOME/'自动工作.local.json')
         if not current.get('创作参考图片'):
@@ -2187,7 +2230,7 @@ def gui():
             return replace_product_with_ai()
         from lazy_mode import open_dialog
         open_dialog(win,HOME)
-    button(creative_row,'小白懒人模式',open_lazy_mode,'Go',16).pack(side='left',padx=8)
+    button(creative_row,'小白懒人模式',open_lazy_mode,'Soft').pack(side='left',padx=8)
     def replace_product_with_ai():
         from product_replacement import open_dialog
         def saved(identity,result):
@@ -2196,7 +2239,7 @@ def gui():
             status.config(text='已切换新产品：'+result['model']+'，参考图、H3和豆包模板已同步保存。')
             input_hint.config(text='H3随机20–30秒；豆包API与客户端固定15秒。')
         open_dialog(win,HOME,saved)
-    button(creative_row,'AI一键换产品',replace_product_with_ai,'Go').pack(side='left',padx=8)
+    button(creative_row,'AI一键换产品',replace_product_with_ai,'Soft').pack(side='left',padx=8)
     def edit_current_assets():
         config=read(HOME/'自动工作.local.json')
         if not config.get('固定模板配置'):

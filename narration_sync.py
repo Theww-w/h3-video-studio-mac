@@ -45,3 +45,33 @@ def evidence(batch,clip,plan):
     except (ValueError,OSError,subprocess.TimeoutExpired) as error:
         result={'状态':'未完成，不能验证口播同步','原因':str(error)[:400],'计划镜头':plan.get('shots',[])}
     save(folder/'本机口播识别.json',result);return result
+
+def shorten_overlong(plan):
+    """Shorten only over-budget narration. Keep all shot timing and visuals."""
+    import math
+    changes=[]
+    count=lambda value:len(re.findall(r'[\u4e00-\u9fff]',value))
+    for index,shot in enumerate(plan.get('shots',[]),1):
+        voice=shot.get('voiceover')
+        if not isinstance(voice,str):continue
+        try:span=shot['end']-shot['start']
+        except (KeyError,TypeError):continue
+        if span<=0 or count(voice)<=5*span:continue
+        budget=max(1,math.floor(span*4))
+        visible=[name for name,pattern in FOODS.items() if re.search(pattern,shot.get('visual',''),re.I)]
+        clauses=[x.strip() for x in re.split(r'[，。！？、；,!?;]',voice) if x.strip()]
+        candidates=[]
+        if len(visible)==1:
+            food=visible[0]
+            candidates=[x for x in clauses if food in x]
+            if re.search(r'peel|shav|skin|rind',shot.get('visual',''),re.I):
+                candidates += [food+'，薄削表皮',food]
+        else:
+            candidates=clauses
+            if '笑脸' in voice and re.search(r'瓶盖|开瓶|开盖',voice):
+                candidates=['笑脸口，轻撬瓶盖']+candidates
+        replacement=next((x for x in candidates if count(x)<=budget),None)
+        if replacement:
+            shot['voiceover']=replacement+'。'
+            changes.append({'镜头':index,'原口播':voice,'新口播':shot['voiceover']})
+    return changes

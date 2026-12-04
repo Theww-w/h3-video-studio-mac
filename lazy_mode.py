@@ -45,7 +45,7 @@ def preflight(home, config, provider, sources, limit):
         if not cloud.get('workflowId') or not output_node:
             raise ValueError('RunningHub缺少工作流ID或输出节点，请先完成绑定。')
         if any(not isinstance(workflow.get(node, {}).get('inputs'), dict)
-               for node in ('7', '14', '27', '9200', '9201', output_node)):
+               for node in (('7','14','27',output_node) if workflow.get('30',{}).get('inputs',{}).get('values.a')==['27',0] and all(workflow.get(n,{}).get('inputs',{}).get('length')==['30',1] for n in ('7','14')) else ('7','14','27','9200','9201',output_node))):
             raise ValueError('工作流节点与当前H3适配器不匹配，未调用策划或生成。')
     from studio import probe
     for source in sources:

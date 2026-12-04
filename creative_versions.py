@@ -247,6 +247,7 @@ def plan_version(batch):
         parent=Path(job['优化父版']);content.append({'type':'text','text':'被优化版本的实际提示词：'+(parent/'H3参考包/本视频专属提示词.txt').read_text('utf-8')})
     from deepseek_creative_rules import BASE,bounds as narration_bounds
     instruction=BASE+' 当前视频类型：'+job.get('视频类型','功能演示')+'。'
+    instruction+=' 每镜口播按每秒3–4字编写，标点不计，硬性上限floor(5*(end-start))字。开瓶只用简短功能句，收尾用短句，给操作声留白。' 
     if job.get('九图模式'):
         instruction+=' 九图模式：按当前图片映射使用6种果蔬，Picture8酒瓶、Picture9原Logo；不加入未抽中的果蔬。首次分镜以本次指定时长为准：开头约3秒产品展示，完整开瓶保留约5秒，结尾约3秒，其余时长分给六种果蔬。不得强制30秒。已有本次固定策划则逐字沿用其时间轴和画面，不重新设计。旧模板No speech被全程中文口播覆盖。'
     if job.get('指定秒数') is not None:
@@ -279,6 +280,9 @@ def plan_version(batch):
     save(batch/'创作策划_模型原始返回.json',draft)
     def checked(value):
         value=merge_voiceovers(value,fixed_target)
+        from narration_sync import shorten_overlong
+        edits=shorten_overlong(value)
+        if edits:save(batch/('口播自动缩短_'+str(time.time_ns())+'.json'),edits)
         validate_plan(value,None,job.get('指定秒数'))
         from fixed_creative_plan import check
         check(value,fixed_target)
@@ -303,7 +307,7 @@ def plan_version(batch):
         save(batch/'创作策划_校验失败.json',{'错误':str(error),'时间':time.time()})
         # A single bounded repair. Preserve identity/action constraints and save evidence.
         bounds=narration_bounds(fixed_target or draft)
-        repair_content=content+[{'type':'text','text':'各镜口播建议字数范围，标点不计（略超只提醒，不必反复凑字）：'+json.dumps(bounds,ensure_ascii=False)+'。上一份策划未通过校验：'+str(error)+'。仅修正不合格字段，按镜头顺序使用数值start/end，从0秒连续到duration，不允许重叠、空档或少于0.5秒的镜头。保持正常语速、食材口播对应和完整开瓶；豆包每镜1–2秒，开瓶可跨多个连续镜头。上一份JSON：'+json.dumps(draft,ensure_ascii=False)}]
+        repair_content=content+[{'type':'text','text':'各镜口播建议字数范围，标点不计。硬性上限是每镜字数不得超过floor(5*(end-start))，目标每秒3–4字；超出时缩短台词，不能加速抢读，也不要改变固定镜头时间：'+json.dumps(bounds,ensure_ascii=False)+'。上一份策划未通过校验：'+str(error)+'。仅修正不合格字段，按镜头顺序使用数值start/end，从0秒连续到duration，不允许重叠、空档或少于0.5秒的镜头。保持正常语速、食材口播对应和完整开瓶；豆包每镜1–2秒，开瓶可跨多个连续镜头。上一份JSON：'+json.dumps(draft,ensure_ascii=False)}]
         fixed=ask(repair_content,instruction+' 这是一次纠错，不扩展创意。'+(patch_instruction if fixed_target else '返回修正后的完整策划JSON。'),batch/'费用')
         save(batch/'创作策划_纠错返回.json',fixed)
         plan=checked(fixed)
@@ -395,7 +399,12 @@ def prepare_graph(batch,plan,prompt):
     for nid in list(g):
         if nid.isdigit() and 9500<=int(nid)<=9599:del g[nid]
     for nid in nodes:g[nid]={'class_type':'LoadImage','inputs':{'image':''}}
-    g['27']['inputs']['value']=plan['duration'];g['9200']['inputs']['length']=round(plan['duration']*24);g['9201']['inputs']['duration']=plan['duration'];g[job['outputNode']]['inputs']['filename_prefix']=f'小顽意_创作V{job["编号"]}_{plan["duration"]}秒'
+    g['27']['inputs']['value']=plan['duration'];
+    if '9200' in g and '9201' in g:
+        g['9200']['inputs']['length']=round(plan['duration']*24);g['9201']['inputs']['duration']=plan['duration']
+    elif not (g.get('30',{}).get('inputs',{}).get('values.a')==['27',0] and all(g[n]['inputs'].get('length')==['30',1] for n in ('7','14'))):
+        raise ValueError('工作流时长连线无法识别。')
+    g[job['outputNode']]['inputs']['filename_prefix']=f'小顽意_创作V{job["编号"]}_{plan["duration"]}秒'
     for node in g.values():
         for name in ['noise_seed','seed']:
             if name in node.get('inputs',{}):node['inputs'][name]=secrets.randbits(48)
