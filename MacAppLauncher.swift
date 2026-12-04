@@ -5,71 +5,41 @@ func workstationFolder() -> URL {
     if FileManager.default.fileExists(atPath: parent.appendingPathComponent("studio.py").path) { return parent }
     return parent.appendingPathComponent("H3Studio-Mac")
 }
-
-
-final class Launcher: NSObject, NSApplicationDelegate {
-    var worker: Process?
-    var started = false
-    let folder = workstationFolder()
-    func wake() {
-        try? Data().write(to: folder.appendingPathComponent("唤醒窗口.signal"))
-    }
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        if started { return }; started = true
-        wake()
-        let check = Process()
-        check.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        check.arguments = ["-f", "^\\.venv/bin/python -B -X utf8 studio.py$"]
-        check.standardOutput = FileHandle.nullDevice
-        try? check.run()
-        check.waitUntilExit()
-        if check.terminationStatus == 0 { return }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments = [folder.appendingPathComponent("start.command").path]
-        process.currentDirectoryURL = folder
-        var environment = ProcessInfo.processInfo.environment
-        environment["XWY_NATIVE_LAUNCH"] = "1"
-        process.environment = environment
-        let logURL = folder.appendingPathComponent("启动日志.txt")
-        if !FileManager.default.fileExists(atPath: logURL.path) { FileManager.default.createFile(atPath: logURL.path, contents: nil) }
-        let log = try? FileHandle(forWritingTo: logURL)
-        log?.seekToEndOfFile()
-        process.standardOutput = log
-        process.standardError = log
-        process.terminationHandler = { _ in DispatchQueue.main.async { NSApp.terminate(nil) } }
-        do { try process.run(); worker = process } catch {
-            let alert = NSAlert(); alert.messageText = "小顽意启动失败"; alert.informativeText = error.localizedDescription; alert.runModal(); NSApp.terminate(nil)
-        }
-    }
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { wake(); return true }
-    func applicationWillTerminate(_ notification: Notification) { worker?.terminate() }
-}
 let workspace = workstationFolder()
-let running = Process()
-running.executableURL = URL(fileURLWithPath:"/usr/bin/pgrep")
-running.arguments = ["-f","^\\.venv/bin/python -B -X utf8 studio.py$"]
-running.standardOutput = FileHandle.nullDevice
-try running.run()
-running.waitUntilExit()
-var bootstrap: Process?
-if running.terminationStatus != 0 {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/bash")
-    process.arguments = [workspace.appendingPathComponent("start.command").path]
-    process.currentDirectoryURL = workspace
-    let logURL = workspace.appendingPathComponent("启动日志.txt")
-    let bootLog = try? FileHandle(forWritingTo:logURL)
-    bootLog?.seekToEndOfFile()
-    process.standardOutput = bootLog
-    process.standardError = bootLog
-    try process.run()
-    bootstrap = process
+func wake() { try? Data().write(to:workspace.appendingPathComponent("唤醒窗口.signal")) }
+func isRunning() -> Bool {
+    let check=Process()
+    check.executableURL=URL(fileURLWithPath:"/usr/bin/pgrep")
+    check.arguments=["-f","^\\.venv/bin/python -B -X utf8 studio.py$"]
+    check.standardOutput=FileHandle.nullDevice
+    do { try check.run(); check.waitUntilExit(); return check.terminationStatus==0 } catch { return false }
 }
-try? Data().write(to:workspace.appendingPathComponent("唤醒窗口.signal"))
-let app = NSApplication.shared
-let delegate = Launcher()
-delegate.worker = bootstrap
-app.delegate = delegate
+// Start Tk before initializing Cocoa, and retain the process for the app lifetime.
+func startWorker() throws -> Process? {
+    if isRunning() { wake(); return nil }
+    let process=Process()
+    process.executableURL=URL(fileURLWithPath:"/bin/bash")
+    process.arguments=[workspace.appendingPathComponent("start.command").path]
+    process.currentDirectoryURL=workspace
+    var environment=ProcessInfo.processInfo.environment
+    environment["XWY_NATIVE_LAUNCH"]="1"
+    process.environment=environment
+    let path=workspace.appendingPathComponent("启动日志.txt")
+    if !FileManager.default.fileExists(atPath:path.path) { FileManager.default.createFile(atPath:path.path,contents:nil) }
+    let log=try FileHandle(forWritingTo:path);log.seekToEndOfFile()
+    process.standardOutput=log;process.standardError=log
+    try process.run();return process
+}
+let worker=try startWorker()
+final class Launcher:NSObject,NSApplicationDelegate {
+    var worker:Process?
+    func applicationDidFinishLaunching(_ notification:Notification) { wake() }
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows:Bool)->Bool { wake();return true }
+    func applicationWillTerminate(_ notification:Notification) { worker?.terminate() }
+}
+let app=NSApplication.shared
+let delegate=Launcher();delegate.worker=worker
+app.delegate=delegate
 app.setActivationPolicy(.regular)
+worker?.terminationHandler={_ in DispatchQueue.main.async { NSApp.terminate(nil) }}
 app.run()

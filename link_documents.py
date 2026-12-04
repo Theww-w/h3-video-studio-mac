@@ -22,6 +22,16 @@ def extract_links(path):
                 rels=ET.fromstring(document.read('word/_rels/document.xml.rels'))
                 text+='\n'+'\n'.join(r.get('Target','') for r in rels
                     if r.get('Type','').endswith('/hyperlink') and r.get('TargetMode')=='External')
+    elif path.suffix.lower()=='.rtf':
+        import shutil
+        converter=shutil.which('textutil')
+        if not converter:
+            raise ValueError('此系统无法读取 RTF，请另存为 TXT 或 DOCX。')
+        result=subprocess.run([converter,'-convert','txt','-stdout',str(path.resolve())],
+                              capture_output=True,text=True,timeout=30)
+        if result.returncode:
+            raise ValueError('RTF 文档无法读取，请用文本编辑打开后另存为 TXT。')
+        text=result.stdout
     elif path.suffix.lower() in ('.txt','.md','.csv'):
         raw=path.read_bytes()
         for encoding in ('utf-8-sig','utf-16','gb18030'):
@@ -33,7 +43,7 @@ def extract_links(path):
         else:
             raise ValueError('无法读取文档编码，请另存为 UTF-8 文本。')
     else:
-        raise ValueError('支持 TXT、Markdown、CSV 和 Word DOCX。')
+        raise ValueError('支持 TXT、RTF、Markdown、CSV 和 Word DOCX。')
     links=[]
     for candidate in re.findall(r'https?://[^\s<>"\x00-\x20]+',text):
         url=candidate.rstrip('.,;:!?，。；：！？、)]}）】》')

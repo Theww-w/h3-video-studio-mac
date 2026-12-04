@@ -20,3 +20,17 @@ runtime/
 recover_prompt.py
 
 workflow.json
+
+# Local delivery locks
+*.lock
+
+创作版本/
+固定基线/
+产品方案/
+豆包客户端测试/
+创作参考下载/
+*.mp4
+*.mov
+*.part
+*.log
+豆包视频技能.zip

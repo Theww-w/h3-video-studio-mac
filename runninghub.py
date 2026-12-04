@@ -138,6 +138,11 @@ def save_task(record,host,task_id,node):
 def fetch(batch, host, key, task_id, node, wait):
     dest=batch/'03_H3生成视频'/f'RunningHub_{task_id}.mp4'
     if dest.is_file():
+        from delivery import export_clip
+        try:
+            export_clip(Path(__file__).resolve().parent,batch,dest)
+        except OSError:
+            print('原片已保留；自定义保存目录不可写，请检查目录。')
         return dest
     deadline=time.monotonic()+wait
     while True:
@@ -167,6 +172,11 @@ def fetch(batch, host, key, task_id, node, wait):
     if tmp.stat().st_size==0:
         raise ValueError('下载结果为空。')
     tmp.replace(dest)
+    from delivery import export_clip
+    try:
+        export_clip(Path(__file__).resolve().parent,batch,dest)
+    except OSError:
+        print("成片已下载；自定义保存目录不可写，请检查目录后续查重试。")
     return dest
 
 def main():

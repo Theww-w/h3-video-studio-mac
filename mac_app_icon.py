@@ -1,5 +1,6 @@
 """Set the running Tk application's macOS Dock icon."""
 import ctypes
+import os
 import sys
 from pathlib import Path
 
@@ -30,4 +31,7 @@ def apply(path):
     if image:
         app=send(objc.objc_getClass(b'NSApplication'),b'sharedApplication')
         send(app,b'setApplicationIconImage:',image)
+        if os.environ.get('XWY_NATIVE_LAUNCH')=='1':
+            policy=ctypes.CFUNCTYPE(ctypes.c_bool,ctypes.c_void_p,ctypes.c_void_p,ctypes.c_long)(('objc_msgSend',objc))
+            policy(app,objc.sel_registerName(b'setActivationPolicy:'),1)
         send(image,b'release')

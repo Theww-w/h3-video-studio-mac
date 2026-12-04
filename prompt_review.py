@@ -13,6 +13,8 @@ from urllib.error import HTTPError,URLError
 def submitted_prompt(batch):
     batch=Path(batch)
     config=json.loads((batch/'runninghub.local.json').read_text('utf-8'))
+    if (batch/'实际发送提示词.txt').is_file():return (batch/'实际发送提示词.txt').read_text('utf-8')
+    if config.get('provider')=='Doubao':return (batch/'H3参考包/本视频专属提示词.txt').read_text('utf-8')
     name=next(binding['textFile'] for binding in config['inputs'] if 'textFile' in binding)
     path=(batch/name).resolve()
     if not path.is_relative_to(batch.resolve()) or not path.is_file():

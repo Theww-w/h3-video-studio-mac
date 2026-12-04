@@ -23,7 +23,7 @@ def summary(batches, rates):
     tokens=0
     rh=Decimal(0)
     ds=Decimal(0)
-    unknown_rh=unknown_ds=0
+    unknown_rh=unknown_ds=unknown_doubao=0
     seen_tasks=set()
     seen_calls=set()
     def rate(name):
@@ -34,7 +34,7 @@ def summary(batches, rates):
     for batch in map(Path,batches):
         task=batch/'RunningHub任务.json'
         if task.is_file():
-            task_id=json.loads(task.read_text()).get('taskId')
+            task_record=json.loads(task.read_text());task_id=task_record.get('taskId')
             if task_id and task_id not in seen_tasks:
                 seen_tasks.add(task_id)
                 status=batch/'云端状态.json'
@@ -42,7 +42,9 @@ def summary(batches, rates):
                 usage=data.get('usage') or {}
                 value=usage.get('chargedPoint')
                 # consumeMoney has no explicit currency in the response, so do not assume CNY.
-                if value is None:
+                if task_record.get('provider')=='Doubao':
+                    unknown_doubao+=1
+                elif value is None:
                     unknown_rh+=1
                 else:
                     count=Decimal(str(value));points+=count
@@ -68,4 +70,4 @@ def summary(batches, rates):
             else:
                 ds+=(Decimal(hit)*prices[0]+Decimal(miss)*prices[1]+Decimal(output)*prices[2])/1000000
     return {'积分':str(points),'tokens':tokens,'RunningHub元':rh,'DeepSeek元':ds,
-            '合计元':rh+ds,'待核对':unknown_rh+unknown_ds,'RunningHub待核对':unknown_rh,'DeepSeek待核对':unknown_ds}
+            '合计元':rh+ds,'豆包待核对':unknown_doubao,'待核对':unknown_rh+unknown_ds+unknown_doubao,'RunningHub待核对':unknown_rh,'DeepSeek待核对':unknown_ds}

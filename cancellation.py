@@ -22,6 +22,19 @@ def cloud_state(batch, key, sent=False):
     saved=json.loads(record.read_text('utf-8'))
     if not saved.get('taskId'):
         return '取消待核对',sent
+    if saved.get('provider')=='Doubao':
+        from seedance_2 import query,request
+        from creative_versions import key as credential
+        key=credential('Doubao')
+        response=query(key,saved['taskId']);status=response['status']
+        if status=='SUCCESS':return '云端已完成，后续已取消',sent
+        if status=='FAILED':return '云端失败',sent
+        if status=='CANCELED':return '已取消',True
+        if status=='running':return '取消中',sent
+        if not sent:
+            request(key,'DELETE',saved['taskId']);sent=True
+        # Successful deletion means no more local processing; never submit another task.
+        return '已取消',True
     host=saved['host']
     task=saved['taskId']
     response=rh.post(host,key,'/openapi/v2/query',{'taskId':task})

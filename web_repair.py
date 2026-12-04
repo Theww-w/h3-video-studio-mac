@@ -32,7 +32,18 @@ def resolve(video,at,target,extract,detect):
         from PIL import Image
         try:
             with Image.open(returned) as image:image.verify()
-            if detect(returned):
+            detected=detect(returned)
+            approval=folder/'实物文字复核.json'
+            if detected and approval.is_file():
+                review=json.loads(approval.read_text('utf-8'))
+                image_hash=hashlib.sha256(returned.read_bytes()).hexdigest()
+                # Only exact, visually reviewed physical markings in this image may pass.
+                if review.get('图片SHA256')==image_hash:
+                    allowed=review.get('实物文字框',[])
+                    detected=[box for box in detected if not any(
+                        len(region)==4 and all(abs(a-b)<.002 for a,b in zip(box,region))
+                        for region in allowed)]
+            if detected:
                 state['状态']='修复图仍有文字，请重新处理'
             else:
                 with Image.open(returned) as image:image.convert('RGB').save(target)

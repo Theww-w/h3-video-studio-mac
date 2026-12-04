@@ -1,5 +1,6 @@
 """Local text detection and conservative cropping, with retained raw frames."""
 import json
+import shutil
 import subprocess
 from pathlib import Path
 from PIL import Image
@@ -30,13 +31,13 @@ def clean_frame(video, at, target, extract):
         top=max(0.,min(b[1] for b in detected)-.02)
         bottom=min(1.,max(b[3] for b in detected)+.02)
         if max(top,1-bottom)<.55:
-            raise ValueError(f'{at:.2f} 秒字幕位于主要画面，无法安全裁剪，已暂停上传。')
+            raise ValueError(f'{at:.2f} 秒字幕位于主要画面，无法安全裁剪，将保留原帧继续。')
         w,h=image.size
         region=(0,0,w,int(top*h)) if top>=1-bottom else (0,int(bottom*h),w,h)
         image.crop(region).save(target)
     if boxes(target):
         target.unlink(missing_ok=True)
-        raise ValueError(f'{at:.2f} 秒去字幕后仍检测到文字，已暂停上传。')
+        raise ValueError(f'{at:.2f} 秒去字幕后仍检测到文字，将保留原帧继续。')
     return {'时间':at,'处理':'裁剪后复检通过','原始帧':str(raw),'裁剪区域':region}
 
 
@@ -57,8 +58,14 @@ def reference_frame(video, at, target, extract):
         except (ValueError,subprocess.SubprocessError) as error:
             errors.append(str(error))
             candidate.unlink(missing_ok=True)
-    from web_repair import resolve
-    result=resolve(video,at,target,extract,boxes)
+    # User policy: no Codex/web repair. Preserve the original if local cleanup fails.
+    raw_folder=target.parent/'原始帧'
+    raw_folder.mkdir(exist_ok=True)
+    raw=raw_folder/('保留_'+target.stem+'.png')
+    extract(video,max(0.,at),raw)
+    with Image.open(raw) as image:image.convert('RGB').save(target)
+    result={'时间':at,'处理':'本机无法安全去字幕，保留原帧继续；未调用Codex',
+            '原始帧':str(raw),'可能含字幕':True,'本机处理说明':errors[-1:] }
     journal=target.parent/'字幕处理记录.json'
     history=json.loads(journal.read_text()) if journal.exists() else []
     history.append(dict(result,输出帧=target.name))

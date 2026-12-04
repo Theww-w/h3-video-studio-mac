@@ -39,7 +39,7 @@ def probe(path):
     length=float(v.get('duration',data['format']['duration']))
     return length, a
 def frame(path,t,target):
-    ff('-ss',str(t),'-i',path,'-frames:v','1','-vf',"scale='min(1280,iw)':-2",'-q:v','2',target)
+    ff('-ss',str(t),'-i',path,'-frames:v','1','-vf',"scale='min(1280,iw)':-2",'-pix_fmt','yuvj420p','-threads','1','-q:v','2',target)
     if not target.exists(): raise ValueError('取帧失败 '+path.name)
 def reference_frame(path,t,target):
     from reference_cleaning import reference_frame as clean
@@ -91,10 +91,13 @@ def join(paths,out,size):
         expected+=length
         args+=['-i',path]
         filters.append(f'[{i}:v:0]setpts=PTS-STARTPTS,fps=30,scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p[v{i}]')
-        filters.append(f'[{i}:a:0]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,apad=whole_dur={length}[a{i}]')
+        if audio:
+            filters.append(f'[{i}:a:0]atrim=duration={length},asetpts=PTS-STARTPTS,aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,apad=whole_dur={length}[a{i}]')
+        else:
+            filters.append(f'anullsrc=r=48000:cl=stereo,atrim=duration={length}[a{i}]')
     filters.append(''.join(f'[v{i}][a{i}]' for i in range(len(paths)))+f'concat=n={len(paths)}:v=1:a=1[v][a]')
     tmp=out.with_name('校验中.mp4')
-    ff(*args,'-filter_complex',';'.join(filters),'-map','[v]','-map','[a]','-c:v','libx264','-crf','18','-preset','fast','-c:a','aac','-b:a','192k','-movflags','+faststart',tmp)
+    ff('-y',*args,'-filter_complex',';'.join(filters),'-map','[v]','-map','[a]','-c:v','libx264','-crf','18','-preset','fast','-c:a','aac','-b:a','192k','-movflags','+faststart',tmp)
     d,a=probe(tmp)
     if not a or max(abs(d-expected),abs(float(a['duration'])-expected))>.12*len(paths):
         raise ValueError('拼接时长异常，请检查音画时长差')
@@ -141,6 +144,13 @@ def import_h3_workflow(path):
     return (*bindings,outputs[0])
 
 def approve_for_long_video(batch, clip):
+    import fcntl
+    lock=HOME/"长片合并.lock"
+    with lock.open("a") as stream:
+        fcntl.flock(stream,fcntl.LOCK_EX)
+        return _approve_for_long_video(batch,clip)
+
+def _approve_for_long_video(batch, clip):
     info=read(batch/'记录.json')
     if not info.get('产品') or not info.get('平台'):
         raise ValueError('此批次缺少产品或平台。请从工作站生成正式参考包。')
@@ -148,17 +158,20 @@ def approve_for_long_video(batch, clip):
     if clip.parent!=(batch/CLIP).resolve():
         raise ValueError('请选择该批次「03_H3生成视频」里的原片。')
     duration,audio=probe(clip)
-    if not 14.95<=duration<=30.05 or not audio:
-        raise ValueError('长片只收录 15–30 秒且带音轨的成片。')
-    group=scope(info['产品'],info['平台'])/'长片'
+    if not .95<=duration<=30.05:
+        raise ValueError('长片收录 1–30 秒的成片，单条原视频始终保留。')
+    from delivery import settings
+    config=settings(HOME)
+    group=(Path(config['保存目录']).expanduser()/'合并长片'/scope(info['产品'],info['平台']).name if config.get('保存目录') else scope(info['产品'],info['平台'])/'长片')
     originals=group/'已通过片段'
     originals.mkdir(parents=True,exist_ok=True)
     ledger=group/'入选记录.json'
     state=read(ledger) if ledger.exists() else {'待拼接':[],'已导出':[]}
     waiting=state['待拼接']
     checksum=digest(clip)
-    if any(checksum in film['sha256'] for film in state['已导出']):
-        raise ValueError('这条片段已经用于之前的长片。')
+    previous=next((film for film in state['已导出'] if checksum in film['sha256']),None)
+    if previous:
+        return previous['成片秒数'],Path(previous['成片'])
     def store():
         temp=ledger.with_suffix('.tmp')
         save(temp,state)
@@ -673,7 +686,7 @@ def gui():
     win.tk.call('tk','appname','小顽意')
     from mac_app_icon import apply
     apply(HOME/'app-icon.png')
-    ink,muted,cyan,pale,base,line='#eef3ff','#b1c8bc','#83f4a0','#1c4237','#0a1510','#365c50'
+    ink,muted,cyan,pale,base,line='#143d30','#527466','#237b53','#e4f3ea','#edf7f0','#bdd8c8'
     win.configure(bg=base)
     style=ttk.Style(win)
     style.theme_use('clam')
@@ -681,90 +694,182 @@ def gui():
     from PIL import ImageDraw, ImageTk
     button_images=[]
     def button_background(color):
-        image=Image.new('RGBA',(23,23))
-        ImageDraw.Draw(image).rounded_rectangle((0,0,22,22),radius=9,fill=color)
-        photo=ImageTk.PhotoImage(image)
-        button_images.append(photo)
-        return photo
-    for key,bg,fg,hover in [('Go',cyan,'#071e13','#b1ffcb'),('Soft',pale,cyan,'#2a5b49'),('Plain',base,muted,'#1b382e'),('Dark','#214c3d',ink,'#315f4c')]:
+        from PIL import ImageColor
+        image=Image.new('RGBA',(64,64));mask=Image.new('L',(64,64));ImageDraw.Draw(mask).rounded_rectangle((0,0,63,63),radius=17,fill=255)
+        rgb=ImageColor.getrgb(color);draw=ImageDraw.Draw(image)
+        for y in range(64):
+            lift=18*(1-y/63)
+            draw.line((0,y,63,y),fill=tuple(min(255,int(c+lift)) for c in rgb)+(255,))
+        image.putalpha(mask);draw=ImageDraw.Draw(image)
+        draw.rounded_rectangle((.5,.5,62,62),radius=17,outline=(202,255,228,65),width=1)
+        photo=ImageTk.PhotoImage(image);button_images.append(photo);return photo
+    for key,bg,fg,hover in [('Go','#9de87b','#14341e','#b5f493'),('Soft',pale,ink,'#d0ead9'),('Plain',base,muted,'#e0f0e6'),('Dark','#dceee2',ink,'#cce7d5')]:
         s=key+'.TButton'
         border=key+'.surface'
         style.element_create(border,'image',button_background(bg),
                              ('disabled',button_background(line)),
-                             ('active',button_background(hover)),border=10,padding=0,sticky='nsew')
+                             ('active',button_background(hover)),border=20,padding=0,sticky='nsew')
         style.layout(s,[(border,{'sticky':'nsew','children':[
             ('Button.focus',{'sticky':'nsew','children':[
                 ('Button.padding',{'sticky':'nsew','children':[('Button.label',{'sticky':'nsew'})]})]})]})])
-        style.configure(s,background='#10271f' if key=='Dark' else base,foreground=fg,font=font(14,True),padding=(13,5 if key=='Dark' else 8),borderwidth=0,focuscolor=fg)
+        style.configure(s,background='#e7f3eb' if key=='Dark' else base,foreground=fg,font=font(14,True),padding=(16,7 if key=='Dark' else 10),borderwidth=0,focuscolor=fg)
         style.map(s,foreground=[('disabled',muted)])
     style.configure('TEntry',padding=6,fieldbackground=base,insertcolor=ink,selectbackground='#2e6859',selectforeground='white',foreground=ink,bordercolor=line,lightcolor=base,darkcolor=base)
     style.map('TEntry',bordercolor=[('focus',cyan)])
     style.configure('TCheckbutton',background=base,foreground=ink,indicatorbackground=cyan,indicatorforeground=base,font=font(14))
     style.map('TCheckbutton',background=[('active',base)])
-    def panel(parent,bg='#10271f',**kw):return tk.Frame(parent,bg=bg,**kw)
-    def rounded_panel(parent,radius=16,fill='#10271f',**padding):
+    def panel(parent,bg='#f2faf5',**kw):return tk.Frame(parent,bg=bg,**kw)
+    def rounded_panel(parent,radius=22,fill='#f2faf5',**padding):
         shell=panel(parent,parent['bg'])
         surface=tk.Canvas(shell,highlightthickness=0,bg=shell['bg'])
         surface.place(relwidth=1,relheight=1)
         content=panel(shell,fill,**padding)
-        content.pack(fill='both',expand=True,padx=radius//3,pady=radius//3)
+        content.pack(fill='both',expand=True,padx=12,pady=12)
         def draw(event):
-            w,h=event.width,event.height
-            r=min(radius,w/2,h/2)
-            surface.delete('shape')
-            surface.create_polygon(0,r,0,0,r,0,w-r,0,w,0,w,r,w,h-r,w,h,w-r,h,r,h,0,h,0,h-r,
-                                   smooth=True,splinesteps=20,fill=fill,tags='shape')
+            from PIL import ImageColor,ImageFilter
+            w,h=max(1,event.width),max(1,event.height)
+            image=Image.new('RGB',(w,h));pixels=np.zeros((h,w,3),dtype=np.uint8)
+            top=np.array(ImageColor.getrgb('#f9fffb'));bottom=np.array(ImageColor.getrgb('#e2f1e7'))
+            for y in range(h):pixels[y,:,:]=top*(1-y/max(1,h-1))+bottom*y/max(1,h-1)
+            image=Image.fromarray(pixels).convert('RGBA')
+            glow=Image.new('RGBA',(w,h));gd=ImageDraw.Draw(glow)
+            gd.ellipse((-w*.1,-h*.65,w*.65,h*.65),fill=(175,238,197,55));glow=glow.filter(ImageFilter.GaussianBlur(45));image=Image.alpha_composite(image,glow)
+            dust=ImageDraw.Draw(image)
+            for index in range(36):
+                px=(index*137+43)%w;py=(index*71+19)%h
+                dust.ellipse((px,py,px+2,py+2),fill=(108,179,139,65))
+            mask=Image.new('L',(w,h));ImageDraw.Draw(mask).rounded_rectangle((1,1,w-2,h-2),radius=radius,fill=255);image.putalpha(mask)
+            ImageDraw.Draw(image).rounded_rectangle((1,1,w-2,h-2),radius=radius,outline=(255,255,255,240),width=1)
+            surface.glass_image=ImageTk.PhotoImage(image)
+            surface.delete('shape');surface.create_image(0,0,anchor='nw',image=surface.glass_image,tags='shape')
         surface.bind('<Configure>',draw)
         return shell,content
     def label(parent,text,size=14,color=ink,bold=False):
         return tk.Label(parent,text=text,font=font(size,bold),bg=parent['bg'],fg=color,anchor='w',padx=0,pady=0)
     actions=[]
     def button(parent,text,fn,kind='Soft',width=0):
-        b=ttk.Button(parent,text=text,command=fn,style=kind+'.TButton',cursor='hand2',width=width)
+        # Native flat rounded assets are drawn onto the actual parent color, removing rectangular backplates.
+        name=f'Local{len(actions)}.'+kind+'.TButton'
+        style.configure(name,background=parent['bg'],borderwidth=0,relief='flat')
+        b=ttk.Button(parent,text=text,command=fn,style=name,cursor='hand2',width=width)
         actions.append(b)
         return b
+    particles=tk.Canvas(win,bg=base,highlightthickness=0,height=54)
+    particles.place(x=0,y=0,relwidth=1,relheight=1)
+    win.tk.call('lower',str(particles))
+    from particle_motion import Field
+    particle_field=Field(210)
+    def pointer_motion(event):
+        particle_field.move(event.x_root-win.winfo_rootx(),event.y_root-win.winfo_rooty(),time.monotonic())
+    win.bind('<Motion>',pointer_motion,add='+')
+    particle_layers=[particles]
+    def install_particle_layers(parent):
+        for child in list(parent.winfo_children()):
+            if isinstance(child,tk.Frame):
+                # Background-only canvas below all controls; never an input-blocking overlay.
+                layer=tk.Canvas(child,bg=child.cget('bg'),highlightthickness=0,borderwidth=0)
+                layer.place(x=0,y=0,relwidth=1,relheight=1)
+                child.tk.call('lower',str(layer))
+                particle_layers.append(layer)
+            install_particle_layers(child)
+    def draw_particles():
+        ww=max(1,win.winfo_width());hh=max(1,win.winfo_height())
+        if not (0<=win.winfo_pointerx()-win.winfo_rootx()<ww and 0<=win.winfo_pointery()-win.winfo_rooty()<hh):
+            particle_field.pointer=None
+        locations=particle_field.step(ww,hh,time.monotonic())
+        links=[]
+        for i,(px,py,r) in enumerate(locations):
+            neighbors=0
+            for qx,qy,_ in locations[i+1:]:
+                if (px-qx)**2+(py-qy)**2<52**2:
+                    links.append((px,py,qx,qy));neighbors+=1
+                    if neighbors>=2:break
+        for canvas in particle_layers:
+            if not canvas.winfo_exists() or not canvas.winfo_ismapped():continue
+            canvas.delete('dust')
+            dx=canvas.winfo_rootx()-win.winfo_rootx();dy=canvas.winfo_rooty()-win.winfo_rooty()
+            w,h=canvas.winfo_width(),canvas.winfo_height()
+            for px,py,r in locations:
+                x,y=px-dx,py-dy
+                if -4<=x<=w+4 and -4<=y<=h+4:
+                    canvas.create_oval(x-r,y-r,x+r,y+r,fill='#77b692',outline='',tags='dust')
+            for px,py,qx,qy in links:
+                if 0<=px-dx<=w and 0<=py-dy<=h:
+                    canvas.create_line(px-dx,py-dy,qx-dx,qy-dy,fill='#d1e7d9',tags='dust')
+        win.after(45,draw_particles)
     head=panel(win,base,padx=0,pady=0)
     head.pack(fill='x',padx=30,pady=(26,0))
-    label(head,'小顽意',28,ink,True).pack(side='left')
+    brand=panel(head,base)
+    brand.pack(side='left')
+    label(brand,'小顽意',30,ink,True).pack(anchor='w')
+    label(brand,'让好产品，自然出镜',12,muted).pack(anchor='w',pady=(5,0))
     utility=panel(head,base)
     utility.pack(side='right',anchor='center')
     style.configure('TNotebook',background=base,borderwidth=0)
     style.configure('TNotebook.Tab',background=pale,foreground=muted,font=font(14,True),padding=(20,10))
-    style.map('TNotebook.Tab',background=[('selected','#214c3d')],foreground=[('selected',ink)])
+    style.map('TNotebook.Tab',background=[('selected','#dceee2')],foreground=[('selected',ink)])
     notebook=ttk.Notebook(win)
     notebook.pack(fill='both',expand=True,padx=24,pady=(20,24))
-    main=panel(notebook,base,padx=20,pady=20)
+    viewport=panel(notebook,base)
+    notebook.add(viewport,text='自动制作')
+    page_canvas=tk.Canvas(viewport,bg=base,highlightthickness=0)
+    page_scroll=ttk.Scrollbar(viewport,orient='vertical',command=page_canvas.yview)
+    page_scroll.pack(side='right',fill='y');page_canvas.pack(fill='both',expand=True)
+    page_canvas.configure(yscrollcommand=page_scroll.set)
+    main=panel(page_canvas,base,padx=20,pady=20)
+    page_window=page_canvas.create_window((0,0),window=main,anchor='nw')
+    def size_page(event=None):
+        width=max(1060,page_canvas.winfo_width())
+        page_canvas.itemconfigure(page_window,width=width,height=max(main.winfo_reqheight(),page_canvas.winfo_height()))
+        page_canvas.configure(scrollregion=page_canvas.bbox('all'))
+    page_canvas.bind('<Configure>',size_page)
+    main.bind('<Configure>',lambda event:page_canvas.configure(scrollregion=page_canvas.bbox('all')))
+    page_xscroll=ttk.Scrollbar(viewport,orient='horizontal',command=page_canvas.xview)
+    page_xscroll.pack(side='bottom',fill='x');page_canvas.configure(xscrollcommand=page_xscroll.set)
+    def page_wheel(event):
+        if event.delta:page_canvas.yview_scroll(-1 if event.delta>0 else 1,'units')
+    win.bind('<MouseWheel>',page_wheel,add='+')
     advanced=panel(notebook,base)
-    notebook.add(main,text='自动制作')
-    label(main,'导入对标视频',23,ink,True).pack(anchor='w')
+    label(main,'创作工作台',24,ink,True).pack(anchor='w')
+    label(main,'01  准备素材     →     02  AI创作     →     03  检查与固定',12,muted).pack(anchor='w',pady=(8,0))
     inputs_shell,input_area=rounded_panel(main,padx=20,pady=20)
     inputs_shell.pack(fill='x',pady=(16,20))
     input_buttons=panel(input_area)
     input_buttons.pack(fill='x')
-    input_hint=label(input_area,'使用已保存的产品图和工作流，导入后自动处理。',13,muted)
+    input_hint=label(input_area,'有产品图片即可创作；对标视频选填。点“一键创作1版”自动策划、生成和检查成片。',13,muted)
     input_hint.pack(anchor='w',pady=(14,0))
     queue_heading=panel(main,base)
     queue_heading.pack(fill='x',pady=(0,12))
     label(queue_heading,'任务进度',20,ink,True).pack(side='left')
     controls=panel(queue_heading,base)
     controls.pack(side='right')
-    style.configure('Queue.Treeview',background='#10271f',fieldbackground='#10271f',
-                    foreground=ink,rowheight=44,font=font(13),borderwidth=0)
-    style.configure('Queue.Treeview.Heading',background=pale,foreground=muted,font=font(12,True),padding=10)
+    style.configure('Queue.Treeview',background='#e2f1e7',fieldbackground='#e2f1e7',
+                    foreground=ink,rowheight=52,font=font(13),borderwidth=0)
+    style.configure('Queue.Treeview.Heading',background=pale,foreground=ink,font=font(12,True),padding=10)
     queue_area=panel(main,base)
     queue_area.pack(fill='both',expand=True)
     queue_area.rowconfigure(0,weight=1)
     queue_area.columnconfigure(0,weight=1)
-    queue=ttk.Treeview(queue_area,columns=('video','generation','elapsed','deepseek'),show='headings',style='Queue.Treeview',height=6)
-    for column,title,width in [('video','对标视频',340),('generation','任务状态',180),('elapsed','任务用时',140),('deepseek','提示词优化',170)]:
+    queue=ttk.Treeview(queue_area,columns=('video','generation','elapsed','deepseek'),show='headings',style='Queue.Treeview',height=5)
+    for column,title,width in [('video','创作版本 / 素材',310),('generation','任务状态',180),('elapsed','任务用时',140),('deepseek','提示词优化',170)]:
         queue.heading(column,text=title)
         queue.column(column,width=width,minwidth=120,anchor='w')
+    queue.tag_configure('even',background='#f6fbf7')
+    queue.tag_configure('odd',background='#e2f1e7')
+    style.map('Queue.Treeview',background=[('selected','#c2e9cf')],foreground=[('selected','#123e2c')])
     queue.grid(row=0,column=0,sticky='nsew')
     vertical_scroll=ttk.Scrollbar(queue_area,orient='vertical',command=queue.yview)
-    vertical_scroll.grid(row=0,column=1,sticky='ns')
+    # Mouse wheel / trackpad scroll replaces the visible vertical rail.
     horizontal_scroll=ttk.Scrollbar(queue_area,orient='horizontal',command=queue.xview)
-    horizontal_scroll.grid(row=1,column=0,sticky='ew')
+    # Horizontal rail removed; columns remain resizable.
     queue.configure(yscrollcommand=vertical_scroll.set,xscrollcommand=horizontal_scroll.set)
+    def queue_wheel(event):
+        delta=event.delta
+        if delta:queue.yview_scroll(-max(1,abs(int(delta/120))) if delta>0 else max(1,abs(int(delta/120))),'units')
+        return 'break'
+    queue.bind('<MouseWheel>',queue_wheel)
+    queue.bind('<Button-4>',lambda event:queue.yview_scroll(-1,'units'))
+    queue.bind('<Button-5>',lambda event:queue.yview_scroll(1,'units'))
     queue_paths={}
     def open_selected(event=None):
         selection=queue.selection()
@@ -774,16 +879,10 @@ def gui():
         if folder:
             subprocess.Popen(['/usr/bin/open',str(folder)])
     queue.bind('<Double-1>',open_selected)
-    footer_shell=panel(main,base)
-    footer_shell.pack(fill='x',pady=(12,0))
-    footer_canvas=tk.Canvas(footer_shell,bg=base,highlightthickness=0,height=46)
-    footer_canvas.pack(fill='x')
-    footer_scroll=ttk.Scrollbar(footer_shell,orient='horizontal',command=footer_canvas.xview)
-    footer_scroll.pack(fill='x')
-    footer_canvas.configure(xscrollcommand=footer_scroll.set)
-    queue_footer=panel(footer_canvas,base)
-    footer_canvas.create_window((0,0),window=queue_footer,anchor='nw')
-    queue_footer.bind('<Configure>',lambda event:footer_canvas.configure(scrollregion=footer_canvas.bbox('all')))
+    footer_shell,footer_surface=rounded_panel(main,padx=14,pady=12)
+    footer_shell.pack(fill='x',pady=(16,0))
+    queue_footer=panel(footer_surface,footer_surface['bg'])
+    queue_footer.pack(anchor='center')
     label(queue_footer,'双击任务查看该批次文件',12,muted).pack(side='left')
     summary=label(queue_footer,'',12,muted)
     summary.pack(side='right')
@@ -802,6 +901,18 @@ def gui():
             root=Path(config.get('素材目录',str(HOME)))
             record=root/'自动队列.json'
             items=read(record) if record.is_file() else {}
+            creative_file=root/'创作队列.json'
+            if creative_file.is_file():items.update(read(creative_file))
+            progress=[]
+            for ident,row in items.items():
+                if row.get('状态') not in ('已下载','已取消','处理失败','云端失败','云端已完成，后续已取消'):
+                    progress.append(str(row.get('源文件',ident)).split(' · ')[0]+' · '+row.get('状态','')+' · '+str(row.get('DeepSeek状态','')))
+                if row.get('错误') or row.get('DeepSeek错误'):
+                    folder=Path(row.get('批次',''))
+                    if folder.is_dir():
+                        message='任务：'+ident+'\n状态：'+row.get('状态','')+'\n错误：'+str(row.get('错误') or row.get('DeepSeek错误'))+'\n批次：'+str(folder)+'\n说明：本报告不含API密钥。未确认提交结果时不要重复提交。'
+                        (folder/'错误报告.txt').write_text(message,encoding='utf-8')
+            live_progress.set('   |   '.join(progress) if progress else '暂无运行中任务 · 成片下载完成即停止计时')
             current=set()
             for identity,item in items.items():
                 current.add(identity)
@@ -815,11 +926,13 @@ def gui():
                 from task_timing import elapsed
                 review_file=folder/'提示词验收.json'
                 prompt_state=read(review_file).get('状态') if review_file.is_file() else item.get('DeepSeek状态','等待视频完成')
-                values=(source,item.get('状态','等待处理'),elapsed(item),prompt_state)
+                timing=elapsed(item)
+                generation='已完成' if timing=='已完成' else item.get('状态','等待处理')
+                values=(source,generation,timing,prompt_state)
                 if queue.exists(identity):
                     queue.item(identity,values=values)
                 else:
-                    queue.insert('',0,iid=identity,values=values)
+                    queue.insert('',0,iid=identity,values=values,tags=('even' if len(current)%2==0 else 'odd',))
             for identity in queue.get_children():
                 if identity not in current:
                     queue.delete(identity)
@@ -833,7 +946,7 @@ def gui():
             note='（估算，含待核对项目）' if cost['待核对'] else '（按配置单价估算）'
             rh_amount='待折算' if cost['RunningHub待核对'] and not cost['RunningHub元'] else f"¥{cost['RunningHub元']:.4f}"
             ds_amount='待核对' if cost['DeepSeek待核对'] and not cost['DeepSeek元'] else f"¥{cost['DeepSeek元']:.4f}"
-            cost_status.config(text=f"RunningHub {cost['积分']} 积分 / {rh_amount}   ·   DeepSeek {cost['tokens']} 已记录 tokens / {ds_amount}   ·   已知合计 ¥{cost['合计元']:.4f} {note}")
+            cost_status.config(text=f"RunningHub {cost['积分']} 积分 / {rh_amount}   ·   DeepSeek {cost['tokens']} 已记录 tokens / {ds_amount}   ·   豆包 {cost.get('豆包待核对',0)} 笔费用待控制台核对   ·   已知合计 ¥{cost['合计元']:.4f} {note}")
             used=sum(item.get('计费尝试',0) for item in items.values())
             summary.config(text=f"已提交 {used} 条   ·   同时 {config.get('同时任务数',1)} 条")
         except (OSError,ValueError,KeyError):
@@ -866,7 +979,7 @@ def gui():
         c.columnconfigure(0,weight=1)
         titlebar=panel(c)
         titlebar.grid(row=0,sticky='ew',pady=(0,5))
-        label(titlebar,title,19,'#b1ffd0',True).pack(side='left')
+        label(titlebar,title,19,'#216744',True).pack(side='left')
         for j in range(1,5):c.rowconfigure(j,weight=1,uniform='rows')
         return c
     left=card(0,'批次信息')
@@ -888,6 +1001,7 @@ def gui():
         names[i].config(text=(f'{len(files)} 个 · ' if len(files)>1 else '')+s,fg=cyan)
 
     def upload_local_videos():
+        if read(HOME/'自动工作.local.json').get('制作模式')=='视频图片AI创作':return creative_setup(False)
         form=tk.Toplevel(win)
         form.title('上传本地视频')
         form.configure(bg=base,padx=24,pady=24)
@@ -968,6 +1082,7 @@ def gui():
                             win.after(0,mb.showerror,'自动导入',str(error))
                     threading.Thread(target=ingest,daemon=True).start()
     def download():
+        if read(HOME/'自动工作.local.json').get('制作模式')=='视频图片AI创作':return creative_import_link()
         url=simpledialog.askstring('从链接下载对标','粘贴视频网页链接或媒体文件链接',parent=win)
         if not url or not url.strip():
             return
@@ -1002,7 +1117,7 @@ def gui():
                 win.after(0,completed,None,str(error))
         threading.Thread(target=work,daemon=True).start()
     for i,(title,hint) in enumerate([('对标视频','1 条视频  ·  1–300 秒'),('产品三视图','1 张合图或 3 张单图'),('H3 候选视频','可多选  ·  每条 15–30 秒'),('原始提示词','选填  ·  UTF-8 文本文件')]):
-        shell,row=rounded_panel(right,11,'#18382d',padx=9)
+        shell,row=rounded_panel(right,11,'#e9f5ed',padx=9)
         shell.grid(row=i+1,sticky='nsew',pady=3)
         button(row,'选择文件',lambda i=i:pick(i)).pack(side='right',padx=(10,0))
         if i==0:
@@ -1030,8 +1145,8 @@ def gui():
     ttk.Checkbutton(box,text='拼接 2–3 分钟长片',variable=long_video).grid(row=2,column=1,sticky='e')
     bar=panel(box,base)
     bar.grid(row=3,columnspan=2,sticky='ew',pady=(10,0))
-    status_row=panel(main,base)
-    status_row.pack(fill='x',pady=(16,0))
+    status_row=panel(win,base)
+    status_row.pack(side='bottom',fill='x',padx=30,pady=(8,8))
     meter=tk.Canvas(status_row,width=32,height=18,bg=base,highlightthickness=0)
     meter.pack(side='left',padx=(0,8))
     dots=[meter.create_oval(x,6,x+5,11,fill=line,outline='') for x in (3,13,23)]
@@ -1042,7 +1157,9 @@ def gui():
             color=cyan if busy and index==step%3 else '#87ddc6' if busy else line
             meter.itemconfigure(dot,fill=color)
         win.after(210,animate_status,step+1)
-    status=label(status_row,'初次使用？可先运行自制样片。',13,muted)
+    live_progress=tk.StringVar(value='正在读取任务步骤…')
+    tk.Label(status_row,textvariable=live_progress,bg=base,fg=ink,font=font(13),anchor='w',wraplength=1080).pack(side='bottom',fill='x',pady=(5,0))
+    status=label(status_row,'准备就绪 · 选择参考图，开始你的下一条作品。',13,muted)
     status.pack(side='left',fill='x',expand=True)
 
     last=None
@@ -1158,12 +1275,13 @@ def gui():
         threading.Thread(target=work,daemon=True).start()
 
     def import_link_document():
+        if read(HOME/'自动工作.local.json').get('制作模式')=='视频图片AI创作':return creative_import_document()
         config_path=HOME/'自动工作.local.json'
         config=read(config_path) if config_path.is_file() else {}
         directory=config.get('素材目录')
         if not directory:
             return mb.showerror('链接文档','请先用「自动工作」选择一次素材目录。',parent=win)
-        filename=fd.askopenfilename(title='导入对标链接文档',filetypes=[('链接文档','*.txt *.md *.csv *.docx')],parent=win)
+        filename=fd.askopenfilename(title='导入对标链接文档',filetypes=[('链接文档','*.txt *.rtf *.md *.csv *.docx')],parent=win)
         if not filename:
             return
         try:
@@ -1195,53 +1313,37 @@ def gui():
         threading.Thread(target=work,daemon=True).start()
 
     def product_logo_settings():
-        config_path=HOME/'自动工作.local.json'
-        config=read(config_path) if config_path.is_file() else {}
-        products=fd.askopenfilenames(title='选择产品图：一张三视合图或三张单图',filetypes=[('产品图','*.png *.jpg *.jpeg *.webp')],parent=win)
-        if not products:
-            return
-        if len(products) not in (1,3):
-            return mb.showerror('产品与Logo','请选择一张合图或三张单图。',parent=win)
-        logo=fd.askopenfilename(title='选择 Logo 原图或高清细节图',filetypes=[('Logo细节','*.png *.jpg *.jpeg *.webp')],parent=win)
-        if not logo:
-            return
+        values=fd.askopenfilenames(title='参考图上传：1–9张，第一张为产品，其余可为食材、场景或Logo',filetypes=[('参考图','*.png *.jpg *.jpeg *.webp')],parent=win)
+        if not values:return
+        if not 1<=len(values)<=9:return mb.showerror('参考图上传','请选择1–9张参考图。',parent=win)
         try:
             import uuid
-            assets=HOME/'产品档案'/uuid.uuid4().hex
-            assets.mkdir(parents=True)
+            assets=HOME/'产品档案'/uuid.uuid4().hex;assets.mkdir(parents=True)
             copies=[]
-            tiles=[]
-            for index,name in enumerate(products):
-                path=assets/f'产品_{index+1}.png'
-                with Image.open(name) as image:
-                    image=ImageOps.exif_transpose(image).convert('RGB')
-                    image.save(path)
-                    tiles.append(ImageOps.contain(image,(768,768)))
-                copies.append(str(path))
-            sheet=Image.new('RGB',(len(tiles)*768,768),'white')
-            for index,tile in enumerate(tiles):
-                sheet.paste(tile,(index*768+(768-tile.width)//2,(768-tile.height)//2))
-            combined=assets/'产品参考合图.png'
-            sheet.save(combined)
-            logo_path=assets/('Logo细节'+Path(logo).suffix.lower())
-            shutil.copy2(logo,logo_path)
-            config.update({'产品图片':copies,'产品合图':str(combined),'Logo细节图':str(logo_path)})
-            save(config_path,config)
-            input_hint.config(text='产品图与 Logo 已更新，新批次自动使用。')
-            status.config(text='产品图和 Logo 已保存，已提交任务继续使用原素材。')
-        except (OSError,ValueError) as error:
-            mb.showerror('产品与Logo',str(error),parent=win)
+            for index,name in enumerate(values,1):
+                with Image.open(name) as image:image.verify()
+                target=assets/(f'参考图_{index:02}'+Path(name).suffix.lower());shutil.copy2(name,target);copies.append(str(target))
+            config=read(HOME/'自动工作.local.json')
+            config.update({'产品图片':[copies[0]],'产品合图':copies[0],'Logo细节图':'','创作参考图片':copies,'固定参考图':copies,'九图模式':False})
+            save(HOME/'自动工作.local.json',config)
+            input_hint.config(text=f'已保存 {len(copies)} 张参考图，按上传顺序编号。')
+            status.config(text='参考图已更新；独立Logo选填。请同步检查固定提示词中的图片编号。')
+        except (OSError,ValueError) as error:mb.showerror('参考图上传',str(error),parent=win)
 
     def template_variables_dialog():
         config=read(HOME/'自动工作.local.json')
         path=Path(config['固定模板配置'])
         data=read(path)
         template=(path.parent/data['文件']).read_text('utf-8')
+        pinned_file=Path(config.get('素材目录',str(HOME)))/'创作优胜版.json'
+        if pinned_file.is_file():
+            frozen=Path(read(pinned_file)['提示词'])
+            if frozen.is_file():template=frozen.read_text('utf-8')
         form=tk.Toplevel(win)
         form.title('DeepSeek 提示词规范')
         form.geometry('780x650')
         form.configure(bg=base)
-        label(form,'每条视频单独分析，按此规范生成专属提示词',18,ink,True).pack(anchor='w',padx=20,pady=16)
+        label(form,'产品动作规范／已固定优胜版提示词',18,ink,True).pack(anchor='w',padx=20,pady=16)
         text=tk.Text(form,wrap='word',bg=base,fg=ink,font=font(13),padx=16,pady=16)
         scroll=ttk.Scrollbar(form,orient='vertical',command=text.yview)
         scroll.pack(side='right',fill='y')
@@ -1252,6 +1354,8 @@ def gui():
 
     def regenerate_selected():
         selection=queue.selection()
+        if len(selection)==1 and selection[0] in queue_paths and (queue_paths[selection[0]]/'创作任务.json').exists():
+            return optimize_creative(queue_paths[selection[0]])
         if len(selection)!=1:
             return mb.showinfo('重新生成','请选择一条任务。',parent=win)
         config=read(HOME/'自动工作.local.json')
@@ -1284,16 +1388,23 @@ def gui():
             return mb.showinfo('删除任务','先选择要删除的任务。',parent=win)
         config=read(HOME/'自动工作.local.json')
         root=Path(config['素材目录'])
-        state=read(root/'自动队列.json')
+        state=read(root/'自动队列.json') if (root/'自动队列.json').exists() else {}
+        creative_state=read(root/'创作队列.json') if (root/'创作队列.json').exists() else {}
+        state.update(creative_state)
         from task_cleanup import ACTIVE,request as request_delete
-        if any(state[key]['状态'] in ACTIVE or state[key].get('DeepSeek状态')=='请求已发起' for key in selected):
+        if any(state[key]['状态'] in ACTIVE|{'等待创作','DeepSeek策划','上传并提交中','比较上一版','AI检查成片'} or state[key].get('DeepSeek状态')=='请求已发起' for key in selected):
             return mb.showinfo('删除任务','请先取消运行中的任务，等待取消确认后再删除。',parent=win)
         if not mb.askyesno('删除任务及文件','将清理选中任务的原片副本、参考图、提示词、生成片和对比报告，并移除任务记录。外部原始文件和费用记录保留。确认删除？',parent=win):
             return
         for identity in selected:
-            request_delete(root,identity)
+            if identity in creative_state:
+                try:
+                    from creative_versions import delete_version
+                    delete_version(HOME,Path(creative_state[identity]['批次']))
+                except (ValueError,OSError) as error:return mb.showerror('清理创作版本',str(error),parent=win)
+            else:request_delete(root,identity)
         status.config(text='已请求清理任务文件。')
-        if monitor_stop is None or monitor_stop.is_set():
+        if set(selected)-set(creative_state) and (monitor_stop is None or monitor_stop.is_set()):
             automatic_work()
 
     def cancel_jobs(all_jobs=False):
@@ -1305,6 +1416,8 @@ def gui():
         root=Path(config['素材目录'])
         record=root/'自动队列.json'
         state=read(record) if record.is_file() else {}
+        creative_state=read(root/'创作队列.json') if (root/'创作队列.json').exists() else {}
+        state.update(creative_state)
         identities=set(state) if all_jobs else set(queue.selection())
         if not identities and not all_jobs:
             return mb.showinfo('取消任务','先选择要取消的任务。',parent=win)
@@ -1316,11 +1429,15 @@ def gui():
             identities.update(path.stem for path in (root/'重新生成请求').glob('*.json'))
         for identity in identities:
             item=state.get(identity,{})
-            if item.get('状态')=='已下载' and item.get('DeepSeek状态')=='已完成':
+            if item.get('状态') in ('已下载','已取消','云端失败','云端已完成，后续已取消'):
                 continue
             request_cancel(root,identity)
         status.config(text='已请求取消。云端任务会核对取消结果，已经完成的文件会保留。')
-        if monitor_stop is None or monitor_stop.is_set():
+        for identity in identities & set(creative_state):
+            if creative_state[identity].get('状态') not in ('已下载','已取消','云端失败','云端已完成，后续已取消'):
+                from creative_versions import launch
+                launch(HOME,Path(creative_state[identity]['批次']))
+        if identities-set(creative_state) and (monitor_stop is None or monitor_stop.is_set()):
             automatic_work()
 
     def cost_settings():
@@ -1367,14 +1484,46 @@ def gui():
             variable=tk.StringVar(value=str(value))
             ttk.Entry(form,textvariable=variable,font=font(16)).pack(fill='x')
             variables.append(variable)
+        from delivery import settings as delivery_settings
+        output_config=delivery_settings(HOME)
+        label(form,'成片保存文件夹（短视频与长片分别保存）',14,muted).pack(anchor='w',pady=(16,4))
+        output_var=tk.StringVar(value=output_config.get('保存目录',''))
+        ttk.Entry(form,textvariable=output_var,font=font(14),width=48).pack(fill='x')
+        def choose_output():
+            folder=fd.askdirectory(title='选择成片保存文件夹',parent=form)
+            if folder:output_var.set(folder)
+        ttk.Button(form,text='选择文件夹',command=choose_output).pack(anchor='w',pady=(6,0))
+        auto_merge=tk.BooleanVar(value=output_config.get('自动合并',True))
+        ttk.Checkbutton(form,text='满意视频自动合并为 2–3 分钟长片（保留全部短视频）',variable=auto_merge).pack(anchor='w',pady=(12,0))
+        label(form,'仅在预览中点“满意”后收录；同产品同平台按确认顺序拼接，满 120 秒导出。',12,muted).pack(anchor='w',pady=(6,0))
+        def configure_runninghub():
+            secret=simpledialog.askstring('导入 RunningHub API','粘贴 RunningHub API Key，仅保存到本机钥匙串。',show='*',parent=form)
+            if not secret:return
+            secret=secret.strip()
+            if any(c.isspace() for c in secret) or not 16<=len(secret)<=256:
+                return mb.showerror('RunningHub','请粘贴完整的 API Key，不要粘贴链接或工作流 ID。',parent=form)
+            result=subprocess.run(['/usr/bin/security','add-generic-password','-U','-s','H3Studio.RunningHub','-a',os.environ.get('USER','user'),'-w',secret],capture_output=True)
+            if result.returncode:
+                return mb.showerror('RunningHub','钥匙串保存失败。',parent=form)
+            os.environ['RUNNINGHUB_API_KEY']=secret
+            mb.showinfo('RunningHub','API 密钥已导入本机。新启动的自动队列将使用此密钥；有效性在提交时核对。',parent=form)
+        ttk.Button(form,text='导入 / 更换 RunningHub API',command=configure_runninghub,style='Soft.TButton').pack(anchor='w',pady=(16,0))
         def apply():
             try:
+                folder=output_var.get().strip()
+                if folder:
+                    directory=Path(folder).expanduser()
+                    directory.mkdir(parents=True,exist_ok=True)
+                    import tempfile
+                    with tempfile.TemporaryFile(dir=directory):pass
+                    folder=str(directory.resolve())
                 parallel=int(variables[0].get())
                 if not 1<=parallel<=3:
                     raise ValueError('同时任务数为 1–3。')
                 current=read(path) if path.is_file() else {}
                 current.pop('自动提交上限',None)
                 current['同时任务数']=parallel
+                save(HOME/'成片保存.local.json',{'保存目录':folder,'自动合并':auto_merge.get()})
                 save(path,current)
                 form.destroy()
                 status.config(text=f'批量设置已保存：同时 {parallel} 条，新视频自动排队处理。')
@@ -1605,7 +1754,7 @@ def gui():
 
 
     def approve_clip():
-        filename=fd.askopenfilename(title='选择你已看完并确认通过的 15–30 秒成片',
+        filename=fd.askopenfilename(title='选择你已看完并确认通过的 1–30 秒成片',
                                     initialdir=(last/CLIP) if last else ROOT,
                                     filetypes=[('视频','*.mp4 *.mov *.mkv *.webm')],parent=win)
         if not filename:
@@ -1750,7 +1899,7 @@ def gui():
     button(tools,'宫格抽帧',action_dialog,'Dark').pack(side='left',padx=4)
     button(tools,'DeepSeek',deepseek_dialog,'Dark').pack(side='left',padx=4)
     button(tools,'固定模板',template_variables_dialog,'Dark').pack(side='left',padx=4)
-    button(utility,'产品与Logo',product_logo_settings,'Dark').pack(side='left',padx=(0,8))
+    button(utility,'参考图上传',product_logo_settings,'Dark').pack(side='left',padx=(0,8))
     button(utility,'打开结果',open_history,'Dark').pack(side='left')
     button(production,'确认规则',reuse,'Dark').pack(side='left',padx=8)
     button(production,'RunningHub',runninghub_dialog,'Dark').pack(side='left')
@@ -1760,12 +1909,295 @@ def gui():
     button(bar,'运行样片',lambda:start('demo'),'Plain').pack(side='left')
     button(utility,'费用统计',cost_settings,'Dark').pack(side='left',padx=(8,0))
     button(utility,'生成设置',automatic_settings,'Dark').pack(side='left',padx=(8,0))
-    upload_button=button(input_buttons,'上传本地视频',upload_local_videos,'Go',16)
+    def open_fixed_assets():
+        config=read(HOME/'自动工作.local.json')
+        folder=config.get('固定图文批次')
+        if folder and Path(folder).is_dir():subprocess.Popen(['/usr/bin/open',folder])
+        else:mb.showinfo('固定图文素材','尚未设置固定图文素材。',parent=win)
+    button(production,'固定图文素材',open_fixed_assets,'Dark').pack(side='left',padx=(8,0))
+    upload_button=button(input_buttons,'设置参考图片',upload_local_videos,'Soft',16)
     upload_button.pack(side='left',padx=(0,12))
     button(input_buttons,'粘贴视频链接',download,'Soft',16).pack(side='left',padx=(0,12))
     document_button=button(input_buttons,'导入链接文档',import_link_document,'Soft',16)
     document_button.pack(side='left')
     button(input_area,'提示词规范',template_variables_dialog,'Plain').pack(anchor='w',pady=(12,0))
+    def launch_creative(reference,images,brief,parent=None,feedback='',unlock=False):
+        try:
+            from creative_versions import create,launch
+            batch=create(HOME,reference,images,brief,parent=parent,feedback=feedback,unlock=unlock)
+            launch(HOME,batch)
+            status.config(text='新版本已入队：DeepSeek策划 → 所选渠道生成 → AI检查当前成片。')
+        except Exception as error:mb.showerror('一键创作',str(error),parent=win)
+
+    def creative_setup(run_after=False):
+        config=read(HOME/'自动工作.local.json')
+        dialog=tk.Toplevel(win);dialog.title('创作设置 · 生成渠道与参考图');dialog.configure(bg=base);dialog.geometry('760x780');dialog.minsize(620,500)
+        canvas=tk.Canvas(dialog,bg=base,highlightthickness=0);scroll=ttk.Scrollbar(dialog,orient='vertical',command=canvas.yview);scroll.pack(side='right',fill='y');canvas.pack(side='left',fill='both',expand=True);canvas.configure(yscrollcommand=scroll.set)
+        form=tk.Frame(canvas,bg=base,padx=24,pady=20);window=canvas.create_window(0,0,window=form,anchor='nw')
+        form.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')));canvas.bind('<Configure>',lambda e:canvas.itemconfigure(window,width=e.width))
+        dialog.bind('<MouseWheel>',lambda e:canvas.yview_scroll(-int(e.delta) if abs(e.delta)<10 else -int(e.delta/120),'units'))
+        label(form,'图片固定产品身份；有对标视频时再添加',20,ink,True).pack(anchor='w',pady=(0,12))
+        provider=tk.StringVar(value=config.get('视频生成渠道','RunningHub'))
+        label(form,'视频生成渠道',14,ink,True).pack(anchor='w')
+        ttk.Combobox(form,textvariable=provider,values=['RunningHub','豆包API','豆包网页登录'],state='readonly').pack(fill='x',pady=6)
+        account_model=tk.StringVar(value=config.get('豆包账号模型','Seedance 2.0 Mini'))
+        ttk.Combobox(form,textvariable=account_model,values=['Seedance 2.5','Seedance 2.5 Flash','Seedance 2.0','Seedance 2.0 Fast','Seedance 2.0 Mini'],state='readonly').pack(fill='x',pady=4)
+        label(form,'账号模式生成Skill＋提示词＋参考图发送包；自动发送尚未接通。',11,muted).pack(anchor='w')
+        label(form,'内置Skill：豆包图生视频｜每镜1–2秒 · 自然口播 · 无字幕',11,muted).pack(anchor='w')
+        def show_skill():
+            import subprocess
+            subprocess.Popen(['/usr/bin/open',str(HOME/'skills/doubao-seedance-mp4/SKILL.md')])
+        ttk.Button(form,text='查看内置豆包 Skill',command=show_skill).pack(anchor='w',pady=4)
+        model=tk.StringVar(value=config.get('豆包模型','doubao-seedance-2-0-260128'))
+        ttk.Entry(form,textvariable=model).pack(fill='x')
+        label(form,'豆包API：Seedance 2.0，4–15整数秒；需火山方舟开通模型权限。',11,muted).pack(anchor='w')
+        def set_doubao_key():
+            secret=simpledialog.askstring('豆包 API 密钥','输入火山方舟API Key（保存在本机钥匙串）',show='*',parent=form)
+            if not secret:return
+            import subprocess,os
+            result=subprocess.run(['/usr/bin/security','add-generic-password','-U','-s','H3Studio.Doubao','-a',os.environ.get('USER','user'),'-w',secret.strip()],capture_output=True)
+            status.config(text='豆包API密钥已保存。' if result.returncode==0 else '密钥保存失败，请检查钥匙串。')
+        ttk.Button(form,text='配置豆包 API 密钥',command=set_doubao_key).pack(anchor='w',pady=4)
+        def open_doubao():
+            import webbrowser
+            webbrowser.open('https://www.doubao.com/chat/')
+            mb.showinfo('豆包账号网页','使用浏览器已登录账号；额度和模型以页面为准。当前工作站尚不支持网页自动上传、提交和下载。若要全自动，请选择豆包API。账号方式不会调用API扣费。',parent=form)
+        ttk.Button(form,text='打开豆包账号网页',command=open_doubao).pack(anchor='w',pady=4)
+        def open_client():
+            import subprocess
+            subprocess.Popen(['/usr/bin/open','-a','Doubao'])
+            status.config(text='已打开本机豆包客户端，登录与生成状态以客户端显示为准。')
+        ttk.Button(form,text='打开已登录豆包客户端',command=open_client).pack(anchor='w',pady=4)
+        label(form,'对标视频（选填，可留空）',13,muted).pack(anchor='w',pady=(0,4))
+        reference=tk.StringVar(value=config.get('创作参考视频',''))
+        ttk.Entry(form,textvariable=reference,width=65).pack(fill='x')
+        def pick_video():
+            value=fd.askopenfilename(title='选择创作参考视频',filetypes=[('视频','*.mp4 *.mov *.mkv *.webm *.m4v')],parent=form)
+            if value:reference.set(value)
+        ttk.Button(form,text='添加对标视频（选填）',command=pick_video).pack(anchor='w',pady=8)
+        ttk.Button(form,text='清空视频 · 仅用图片',command=lambda:reference.set('')).pack(anchor='w',pady=(0,8))
+        images_changed=[False]
+        images=list(config.get('创作参考图片') or config.get('固定参考图') or config.get('产品图片',[]))
+        image_note=label(form,f'已选 {len(images)} 张图片；第一张为产品三视图',13,muted);image_note.pack(anchor='w')
+        def pick_images():
+            values=fd.askopenfilenames(title='选择1–9张图片，先选产品图，再选食材/场景图',filetypes=[('图片','*.png *.jpg *.jpeg *.webp')],parent=form)
+            if values:
+                images_changed[0]=True;images[:]=values;image_note.config(text=f'已选 {len(images)} 张；第一张：{Path(images[0]).name}')
+        ttk.Button(form,text='更换参考图片',command=pick_images).pack(anchor='w',pady=8)
+        label(form,'本版创意方向（产品结构和动作规范不会重写）',14,ink).pack(anchor='w',pady=(12,4))
+        brief=tk.StringVar(value=config.get('创作要求','大冬瓜削皮，正常接触、滑动和薄皮分离。设计有吸引力但不夸大的口播。'))
+        ttk.Entry(form,textvariable=brief,width=65).pack(fill='x')
+        label(form,'视频时长',14,ink).pack(anchor='w',pady=(12,4))
+        seconds_mode=tk.StringVar(value='指定秒数' if config.get('创作指定秒数') else 'AI自动安排')
+        ttk.Combobox(form,textvariable=seconds_mode,values=['AI自动安排','指定秒数'],state='readonly').pack(anchor='w')
+        seconds_var=tk.StringVar(value=str(config.get('创作指定秒数') or 10))
+        ttk.Spinbox(form,from_=1,to=30,increment=1,textvariable=seconds_var,width=12).pack(anchor='w',pady=6)
+        label(form,'指定1–30秒；改变固定版时长会重新优化镜头与口播，旧版保留。',12,muted).pack(anchor='w')
+        unlock=tk.BooleanVar(value=config.get('创作允许重新设计',False))
+        ttk.Checkbutton(form,text='已有满意优胜版时，仍重新设计时长、场景和口播',variable=unlock).pack(anchor='w',pady=12)
+        label(form,'API创作使用 DeepSeek 和所选视频渠道；每版单独计费。\nAI选择1–30秒，不保证流量。生成后AI检查当前成片并给出提示词建议，满意后由你固定。',12,muted).pack(anchor='w')
+        def apply():
+            if reference.get().strip() and not Path(reference.get().strip()).is_file():return mb.showerror('创作设置','选填的视频不存在，请更换或清空；图片创作不需要视频。',parent=form)
+            if not images:return mb.showerror('创作设置','请选择产品参考图片。',parent=form)
+            try:
+                from creative_versions import duration_setting
+                seconds=duration_setting({'创作指定秒数':seconds_var.get() if seconds_mode.get()=='指定秒数' else None})
+            except ValueError as error:return mb.showerror('创作时长',str(error),parent=form)
+            if provider.get() in ('豆包API','豆包网页登录') and seconds is not None and (not 4<=seconds<=15 or seconds!=int(seconds)):return mb.showerror('豆包时长','Seedance 2.0请选择4–15整数秒；AI自动默认10秒。',parent=form)
+            current=read(HOME/'自动工作.local.json');current.update({'视频生成渠道':provider.get(),'豆包账号模型':account_model.get(),'豆包模型':model.get().strip(),'创作参考视频':reference.get(),'创作参考图片':images,'创作要求':brief.get(),'创作允许重新设计':unlock.get(),'创作指定秒数':seconds});
+            if images_changed[0]:current['九图模式']=False
+            save(HOME/'自动工作.local.json',current)
+            dialog.destroy()
+            if run_after:launch_creative(reference.get(),images,brief.get(),unlock=unlock.get())
+            else:status.config(text='创作参考已保存，下次点击“一键创作1版”直接运行。')
+        ttk.Button(form,text='保存并创作1版' if run_after else '保存创作设置',command=apply,style='Go.TButton').pack(anchor='e',pady=(16,0))
+
+    def creative_download_references(urls):
+        status.config(text=f'准备下载 {len(urls)} 个创作参考视频；下载后不会自动扣费生成。')
+        def done(files,errors):
+            if files:
+                config=read(HOME/'自动工作.local.json');config['创作参考视频']=str(files[0]);config['创作参考视频列表']=[str(p) for p in files];save(HOME/'自动工作.local.json',config)
+            message=f'已下载 {len(files)} 条参考，失败 {len(errors)} 条。'
+            if files:message+=' 第一条已设为创作参考，可在“创作设置”更换，再点“一键创作1版”。'
+            if errors:message+=' '+errors[0]
+            status.config(text=message)
+            (mb.showerror if not files else mb.showinfo)('创作参考下载',message,parent=win)
+        def work():
+            files=[];errors=[]
+            for url in urls:
+                folder=HOME/'创作参考下载'/hashlib.sha256(url.encode()).hexdigest()[:16]
+                try:
+                    existing=next((p for p in folder.glob('*') if p.suffix.lower() in ('.mp4','.mov','.mkv','.webm')),None)
+                    path=existing or download_reference(url,folder,HOME/'runtime');probe(path);files.append(path)
+                except Exception as error:
+                    value=str(error)
+                    errors.append('抖音下载需要有效的浏览器Cookie，目前未接入。' if 'cookies' in value.lower() else value[:220])
+            win.after(0,done,files,errors)
+        threading.Thread(target=work,daemon=True).start()
+
+    def creative_import_link():
+        url=simpledialog.askstring('下载创作参考','粘贴视频链接。只下载作为参考，不自动提交生成。',parent=win)
+        if url:creative_download_references([url.strip()])
+
+    def creative_import_document():
+        filename=fd.askopenfilename(title='导入创作参考链接',filetypes=[('链接文档','*.txt *.rtf *.md *.csv *.docx')],parent=win)
+        if not filename:return
+        try:
+            from link_documents import extract_links
+            urls=extract_links(filename)
+        except Exception as error:return mb.showerror('链接文档',str(error),parent=win)
+        creative_download_references(urls)
+
+    def one_click_creative():
+        config=read(HOME/'自动工作.local.json')
+        images=config.get('创作参考图片') or config.get('固定参考图') or config.get('产品图片',[])
+        if not images or any(not Path(p).is_file() for p in images):return creative_setup(True)
+        launch_creative(config.get('创作参考视频') or None,config.get('创作参考图片') or config.get('固定参考图',[]),config.get('创作要求',''),unlock=config.get('创作允许重新设计',False))
+
+    def optimize_creative(batch):
+        job_file=batch/'创作任务.json'
+        config=read(HOME/'自动工作.local.json')
+        job=read(job_file) if job_file.exists() else {}
+        reference=job.get('参考视频') if job else config.get('创作参考视频') or None
+        latest=batch/'AI单片检查最新.json'
+        if not latest.exists():
+            status.config(text='先由AI检查这条成片，完成后进入提示词优化…')
+            def checked(error):
+                if error:mb.showerror('AI检查成片',error,parent=win)
+                else:optimize_creative(batch)
+            def inspect_work():
+                try:
+                    from creative_versions import inspect_current
+                    inspect_current(batch);win.after(0,checked,None)
+                except Exception as error:win.after(0,checked,str(error))
+            threading.Thread(target=inspect_work,daemon=True).start()
+            return
+        initial=''
+
+        if latest.exists():
+            report=read(Path(read(latest)['数据']))
+            initial='；'.join(f"{x.get('start')}–{x.get('end')}秒：{x.get('problem')}；{x.get('suggestion')}" for x in report.get('issues',[]))
+        feedback=simpledialog.askstring('优化生成下一版','填写本版问题与希望保留的优点。将根据AI对当前成片的检查意见优化提示词并生成下一版；不做版本对比，产品身份和动作规范保持固定。',initialvalue=initial,parent=win)
+        if feedback:launch_creative(reference,job.get('图片') or config.get('创作参考图片') or config.get('固定参考图',[]),job.get('创意要求') or config.get('创作要求',''),parent=batch,feedback=feedback,unlock=True)
+
+    def compare_creative_selected():
+        selected=queue.selection()
+        if len(selected)!=1 or selected[0] not in queue_paths:return mb.showinfo('版本对比','先选择一条已完成任务。',parent=win)
+        batch=queue_paths[selected[0]]
+        latest=batch/'AI单片检查最新.json'
+        if latest.exists():return webbrowser.open(Path(read(latest)['报告']).as_uri())
+        status.config(text='AI正在检查当前成片并提出提示词优化建议…')
+        def done(path,error):
+            if error:mb.showerror('AI检查成片',error,parent=win)
+            else:
+                status.config(text='AI检查完成，查看意见后可优化提示词生成下一版。');webbrowser.open(path.as_uri())
+        def work():
+            try:
+                from creative_versions import inspect_current
+                report=inspect_current(batch);win.after(0,done,report,None)
+            except Exception as error:win.after(0,done,None,str(error))
+        threading.Thread(target=work,daemon=True).start()
+
+    creative_row=panel(input_area)
+    creative_row.pack(fill='x',pady=(12,0))
+    button(creative_row,'一键创作 1 版',one_click_creative,'Go',16).pack(side='left')
+    button(creative_row,'创作设置',lambda:creative_setup(False),'Soft').pack(side='left',padx=12)
+    label(creative_row,'AI创作 → AI看成片 → 优化或固定',13,muted).pack(side='left')
+    from product_profiles import catalog,VIDEO_TYPES
+    profile_name=tk.StringVar(value=read(HOME/'自动工作.local.json').get('当前产品方案','削皮器'))
+    product_row=panel(input_area);product_row.pack(fill='x',pady=(12,0))
+    category_var=tk.StringVar();model_var=tk.StringVar();type_var=tk.StringVar()
+    selectors=[]
+    for title,variable,width in [('产品分类',category_var,12),('产品型号',model_var,22),('视频类型',type_var,13)]:
+        label(product_row,title,12,muted).pack(side='left',padx=(8,5))
+        box=ttk.Combobox(product_row,textvariable=variable,state='readonly',width=width);box.pack(side='left');selectors.append(box)
+    def refresh_profiles(event=None):
+        rows=catalog(HOME);categories=sorted({r['分类'] for r in rows});selectors[0].configure(values=categories)
+        if category_var.get() not in categories:category_var.set(categories[0] if categories else '')
+        models=sorted({r['型号'] for r in rows if r['分类']==category_var.get()});selectors[1].configure(values=models)
+        if model_var.get() not in models:model_var.set(models[0] if models else '')
+        kinds=sorted({r['类型'] for r in rows if r['分类']==category_var.get() and r['型号']==model_var.get()});selectors[2].configure(values=kinds)
+        if type_var.get() not in kinds:type_var.set(kinds[0] if kinds else '')
+        match=next((r for r in rows if (r['分类'],r['型号'],r['类型'])==(category_var.get(),model_var.get(),type_var.get())),None)
+        if match:profile_name.set(match['方案'])
+    for box in selectors:box.bind('<<ComboboxSelected>>',refresh_profiles)
+    current=next((r for r in catalog(HOME) if r['方案']==profile_name.get()),None)
+    if current:category_var.set(current['分类']);model_var.set(current['型号']);type_var.set(current['类型'])
+    refresh_profiles()
+    def switch_profile():
+        try:
+            from product_profiles import switch
+            config=switch(HOME,profile_name.get())
+            status.config(text='已切换：'+category_var.get()+' / '+model_var.get()+' / '+type_var.get())
+            input_hint.config(text='参考图、固定提示词和任务目录已切换；运行中任务保留原快照。')
+        except Exception as error:mb.showerror('切换产品方案',str(error),parent=win)
+    button(product_row,'切换方案',switch_profile,'Soft').pack(side='left',padx=10)
+    def waiting_game():
+        from waiting_game import open_game
+        open_game(win)
+    button(product_row,'等候小游戏',waiting_game,'Soft').pack(side='left',padx=6)
+    def save_typed_profile():
+        category=simpledialog.askstring('保存三级方案','产品分类，例如削皮器、剪刀、美妆工具',initialvalue=category_var.get(),parent=win)
+        if not category:return
+        model=simpledialog.askstring('保存三级方案','具体产品或型号，例如蓝柄宽头削皮刀',initialvalue=model_var.get(),parent=win)
+        if not model:return
+        kind=simpledialog.askstring('保存三级方案','视频类型：功能演示、口播带货、剧情种草、使用教程、细节展示，也可自定义',initialvalue=type_var.get(),parent=win)
+        if not kind:return
+        try:
+            from product_profiles import save_variant,switch
+            identity=save_variant(HOME,category.strip(),model.strip(),kind.strip(),read(HOME/'自动工作.local.json'))
+            switch(HOME,identity);category_var.set(category.strip());model_var.set(model.strip());type_var.set(kind.strip());refresh_profiles()
+            status.config(text='当前参考图与提示词已另存为三级方案；新型号可在创作设置更换素材。')
+        except Exception as error:mb.showerror('保存方案',str(error),parent=win)
+    button(queue_footer,'保存分类／型号／视频类型',save_typed_profile,'Soft').pack(side='left',padx=8)
+    def add_product_profile():
+        form=tk.Toplevel(win);form.title('新增产品 · 自定义分类和型号');form.configure(bg=base,padx=24,pady=20);form.minsize(560,420)
+        fields={}
+        for title,default in [('产品分类',''),('产品型号',''),('视频类型','功能演示')]:
+            label(form,title,13,ink).pack(anchor='w',pady=(10,4));value=tk.StringVar(value=default);fields[title]=value
+            ttk.Entry(form,textvariable=value,width=52).pack(fill='x')
+        images=[];template=[None];info=tk.StringVar(value='尚未上传参考图')
+        ttk.Label(form,textvariable=info).pack(anchor='w',pady=12)
+        def pick():
+            values=fd.askopenfilenames(title='上传1–9张参考图，第一张为产品身份图',filetypes=[('参考图','*.png *.jpg *.jpeg *.webp')],parent=form)
+            if values:
+                if len(values)>9:return mb.showerror('参考图','最多9张。',parent=form)
+                images[:]=values;info.set(f'已选 {len(images)} 张参考图')
+        ttk.Button(form,text='上传产品参考图',command=pick).pack(anchor='w',pady=4)
+        def pick_template():
+            value=fd.askopenfilename(title='导入固定提示词（选填）',filetypes=[('提示词','*.txt')],parent=form)
+            if value:template[0]=value;info.set('提示词：'+Path(value).name)
+        ttk.Button(form,text='导入固定提示词（选填）',command=pick_template).pack(anchor='w',pady=4)
+        label(form,'不导入时使用通用产品规范，仅按参考图展示已确认功能。',11,muted).pack(anchor='w',pady=6)
+        def submit():
+            try:
+                import uuid
+                category,model,kind=[fields[k].get().strip() for k in ['产品分类','产品型号','视频类型']]
+                if not images:raise ValueError('请先上传产品参考图。')
+                if any(not v or len(v)>60 for v in [category,model,kind]):raise ValueError('分类、型号和视频类型请填写1–60字。')
+                text=Path(template[0]).read_text('utf-8-sig') if template[0] else ('subject_definitions: <Subject 1> is the single product shown in <Picture 1>. Preserve its exact shape, dimensions, colors and visible structure. Other uploaded images are static context references, never animate their sheet layout.\nsummary: Realistic product demonstration.\nPhysical action rules: Use only visible and user-confirmed product functions. Maintain plausible contact, force, hand anatomy, object continuity and safe stable support. Do not invent mechanisms or capabilities.\noverall_soundscape: Natural Mandarin voiceover, synchronized realistic action sounds, no subtitles.')
+                if any(v not in text for v in ['subject_definitions:','summary:','Physical action rules:']):raise ValueError('导入提示词须含subject_definitions、summary和Physical action rules。')
+                folder=HOME/'产品档案'/uuid.uuid4().hex;folder.mkdir(parents=True)
+                (folder/'固定提示词.txt').write_text(text,encoding='utf-8');save(folder/'模板配置.json',{'文件':'固定提示词.txt','SHA256':hashlib.sha256(text.encode()).hexdigest(),'变量':{}})
+                config=read(HOME/'自动工作.local.json')
+                for key in ['九图产品图','九图酒瓶图','九图Logo图','水果参考图库','固定图文批次','Logo细节图']:config.pop(key,None)
+                config.update({'九图模式':False,'产品':model,'产品图片':list(images),'固定参考图':list(images),'创作参考图片':list(images),'固定模板配置':str(folder/'模板配置.json'),'创作要求':'按参考图与已确认功能设计自然演示和口播。','创作功能规则':model,'创作参考视频':''})
+                from product_profiles import save_variant,switch
+                identity=save_variant(HOME,category,model,kind,config);switch(HOME,identity)
+                profile_name.set(identity);category_var.set(category);model_var.set(model);type_var.set(kind);refresh_profiles();form.destroy();status.config(text='新产品已保存并切换，可继续调整创作设置。')
+            except (OSError,ValueError) as error:mb.showerror('新增产品',str(error),parent=form)
+        ttk.Button(form,text='保存并切换产品',command=submit,style='Go.TButton').pack(anchor='e',pady=16)
+    button(queue_footer,'新增产品方案',add_product_profile,'Soft').pack(side='left',padx=8)
+
+    def open_error_report():
+        selected=queue.selection()
+        if len(selected)!=1 or selected[0] not in queue_paths:return
+        path=queue_paths[selected[0]]/'错误报告.txt'
+        if path.exists():subprocess.Popen(['/usr/bin/open',str(path)])
+        else:mb.showinfo('错误报告','这条任务暂无错误报告。',parent=win)
+    button(queue_footer,'查看错误报告',open_error_report,'Plain').pack(side='left',padx=8)
+
+
     def review_prompt(good,batch_override=None):
         selected=queue.selection()
         if batch_override is None and (len(selected)!=1 or selected[0] not in queue_paths):
@@ -1774,11 +2206,21 @@ def gui():
         task=batch/'RunningHub任务.json'
         if not task.is_file() or not (batch/CLIP/f"RunningHub_{read(task).get('taskId','')}.mp4").is_file():
             return mb.showinfo('提示词验收','先等成片下载完成，再观看并验收。',parent=win)
+        if not good:
+            return optimize_creative(batch)
         if good:
             try:
-                from prompt_review import accept
-                folder=accept(HOME,batch)
-                status.config(text='已固定本轮实际提交的提示词：'+str(folder.name))
+                from creative_versions import fix_winner
+                folder=fix_winner(HOME,batch)
+                status.config(text='已固定提示词，正在保存短视频并检查自动合并…')
+                def deliver():
+                    try:
+                        from delivery import deliver_accepted
+                        message=deliver_accepted(HOME,batch)
+                    except Exception as error:
+                        message='满意状态已保存，导出/合并未完成：'+str(error)
+                    win.after(0,lambda:status.config(text=message))
+                threading.Thread(target=deliver,daemon=True).start()
             except (OSError,ValueError,KeyError,StopIteration) as error:
                 mb.showerror('固定提示词',str(error),parent=win)
             return
@@ -1859,36 +2301,35 @@ def gui():
         ttk.Button(bar,text='暂不生成',command=form.destroy,style='Soft.TButton').pack(side='right',padx=12)
 
     def audit_selected(regenerate=False):
+        compare_creative_selected()
+
+    def audio_selected():
         selected=queue.selection()
         if len(selected)!=1 or selected[0] not in queue_paths:
-            return mb.showinfo('AI检查成片','先选择一条已完成任务。',parent=win)
+            return mb.showinfo('识别成片音频','先选择一条已下载的成片任务。',parent=win)
         batch=queue_paths[selected[0]]
-        key=os.environ.get('DEEPSEEK_API_KEY','')
-        if not key:
-            credential=subprocess.run(['/usr/bin/security','find-generic-password','-s','H3Studio.DeepSeek','-a',os.environ.get('USER','user'),'-w'],capture_output=True,text=True)
-            key=credential.stdout.strip() if credential.returncode==0 else ''
-        if not key:
-            return mb.showerror('AI检查成片','请先在生成设置配置 DeepSeek 密钥。',parent=win)
-        audit_retry_button.configure(state='disabled')
-        status.config(text='AI正在比较原片和生成片的连续采样画面…')
-        def done(path,error,job=None,message=None):
-            audit_retry_button.configure(state='normal')
+        audio_button.configure(state='disabled')
+        status.config(text='正在本机识别生成片口播并对比上一版音频…')
+        def done(folder,error):
+            audio_button.configure(state='normal')
             if error:
-                status.config(text='AI检查未完成')
-                mb.showerror('AI检查成片',error,parent=win)
-            else:
-                status.config(text=message or 'AI检查报告已保存，包含时间点和优化建议。')
-                if job and (monitor_stop is None or monitor_stop.is_set()):
-                    automatic_work()
-                webbrowser.open(path.as_uri())
-                show_audit_opinions(batch)
+                status.config(text='音频识别未完成，原视频保留。')
+                return mb.showerror('识别成片音频',error,parent=win)
+            status.config(text='成片口播已识别，请试听核对疑似文字差异。')
+            form=tk.Toplevel(win);form.title('成片音频 · 口播对比');form.geometry('780x640')
+            body=tk.Text(form,wrap='word',font=font(14),padx=16,pady=16)
+            scroll=ttk.Scrollbar(form,command=body.yview);scroll.pack(side='right',fill='y')
+            body.configure(yscrollcommand=scroll.set);body.pack(fill='both',expand=True)
+            body.insert('1.0',(folder/'口播对比.txt').read_text('utf-8'));body.configure(state='disabled')
+            bar=ttk.Frame(form);bar.pack(fill='x',padx=16,pady=12)
+            ttk.Button(bar,text='播放成片音频',command=lambda:subprocess.Popen(['/usr/bin/open',str(folder/'成片音频.wav')])).pack(side='left')
+            ttk.Button(bar,text='打开检查文件夹',command=lambda:subprocess.Popen(['/usr/bin/open',str(folder)])).pack(side='left',padx=12)
         def work():
             try:
-                from video_audit import inspect
-                report=inspect(batch,key)
-                win.after(0,done,report,None)
-            except Exception as error:
-                win.after(0,done,None,str(error))
+                from audio_review import review
+                folder,report=review(batch)
+                win.after(0,done,folder,None)
+            except Exception as error:win.after(0,done,None,str(error))
         threading.Thread(target=work,daemon=True).start()
 
     def preview_selected():
@@ -1908,32 +2349,56 @@ def gui():
             mb.showinfo('预览成片',message,parent=win)
 
     def open_comparison():
-        selection=queue.selection()
-        if not selection or selection[0] not in queue_paths:
-            return mb.showinfo('成片对比','先选择一条已生成的任务。',parent=win)
-        folder=queue_paths[selection[0]]
-        path=folder/'原片生成片对比.html'
-        if not path.is_file():
-            log_runninghub_review(folder,lambda message:status.config(text=message))
-        if path.is_file():
-            webbrowser.open(path.as_uri())
+        compare_creative_selected()
+
     preview_servers=[]
     button(queue_footer,'预览成片',preview_selected,'Soft').pack(side='left',padx=(12,0))
-    audit_retry_button=button(queue_footer,'AI检查与优化意见',audit_selected,'Soft')
+    audio_button=button(queue_footer,'识别成片音频',audio_selected,'Soft')
+    audio_button.pack(side='left',padx=(10,0))
+    audit_retry_button=button(queue_footer,'AI看成片·优化建议',audit_selected,'Soft')
     audit_retry_button.pack(side='left',padx=(10,0))
-    button(queue_footer,'查看成片对比',open_comparison,'Plain').pack(side='left',padx=(12,0))
-    button(controls,'重新生成',regenerate_selected,'Soft').pack(side='left',padx=(0,8))
+    button(queue_footer,'查看AI检查意见',open_comparison,'Plain').pack(side='left',padx=(12,0))
+    button(controls,'优化提示词·生成下一版',regenerate_selected,'Soft').pack(side='left',padx=(0,8))
+    def resume_creative_selected():
+        selected=queue.selection()
+        if len(selected)!=1 or selected[0] not in queue_paths or not (queue_paths[selected[0]]/'创作任务.json').exists():return mb.showinfo('续查创作','请选择一条创作任务。',parent=win)
+        from creative_versions import launch
+        launch(HOME,queue_paths[selected[0]])
+        status.config(text='正在续查原任务，不会重复提交已有任务。')
+    button(queue_footer,'续查创作任务',resume_creative_selected,'Plain').pack(side='left',padx=(8,0))
     button(queue_footer,'删除任务及文件',delete_selected_task,'Plain').pack(side='left',padx=(8,0))
+    def retain_and_clear_completed():
+        config=read(HOME/'自动工作.local.json')
+        status.config(text='正在保留单条与批量两份成片，校验后清理已完成任务…')
+        def done(result,error):
+            if error:mb.showerror('归档清理',error,parent=win)
+            else:status.config(text=f'已归档并清理 {len(result)} 条完成任务；两份成片、固定参考图和提示词均已保留。')
+        def work():
+            try:
+                from completed_cleanup import clean
+                result=clean(HOME,Path(config['素材目录']));win.after(0,done,result,None)
+            except Exception as error:win.after(0,done,None,str(error))
+        threading.Thread(target=work,daemon=True).start()
+    button(queue_footer,'归档并清理完成任务',retain_and_clear_completed,'Plain').pack(side='left',padx=(8,0))
     button(controls,'取消选中',lambda:cancel_jobs(False),'Soft').pack(side='left',padx=(0,8))
     button(controls,'取消全部',lambda:cancel_jobs(True),'Soft').pack(side='left',padx=(0,8))
     auto_button=button(controls,'自动工作',automatic_work,'Go')
-    auto_button.pack(side='left',padx=(8,0))
+    if read(HOME/'自动工作.local.json').get('制作模式')!='视频图片AI创作':auto_button.pack(side='left',padx=(8,0))
     watch_button=button(bar,'批量监听',batch_watch,'Go')
     watch_button.pack(side='left',padx=(8,0))
+    # Wrap the complete action group into centered rows instead of a long scrolling strip.
+    footer_children=list(queue_footer.winfo_children())
+    for widget in footer_children:widget.pack_forget()
+    for index,widget in enumerate(footer_children):
+        widget.grid(row=index//4,column=index%4,padx=7,pady=6,sticky='ew')
+    for column in range(4):queue_footer.columnconfigure(column,weight=1,uniform='footer_actions')
+    install_particle_layers(win)
+    win.after(0,draw_particles)
     win.update_idletasks()
-    win.minsize(1020,win.winfo_reqheight())
+    win.minsize(800,560)
+    win.resizable(True,True)
     win.after(0,animate_status)
-    win.geometry(f'1100x{max(win.winfo_reqheight(),740)}')
+    win.geometry(f'{min(1180,win.winfo_screenwidth()-80)}x{min(860,win.winfo_screenheight()-100)}')
 
     if '--layout-test' in sys.argv:
         def check_layout():
@@ -1941,7 +2406,7 @@ def gui():
             for widget in (input_buttons,queue,footer_shell,status_row):
                 assert widget.winfo_width()>100
                 assert widget.winfo_rootx()>=win.winfo_rootx()
-                assert widget.winfo_rootx()+widget.winfo_width()<=win.winfo_rootx()+win.winfo_width()
+                assert widget.winfo_rootx()+widget.winfo_width()<=max(win.winfo_rootx()+win.winfo_width(),main.winfo_rootx()+main.winfo_width())
             assert notebook.index('end')==1
             print('PASS main import actions, task table, footer bounds and automatic-only navigation',flush=True)
             win.destroy()

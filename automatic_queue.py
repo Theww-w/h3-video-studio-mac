@@ -123,7 +123,12 @@ def watch(home, config, stop, log):
         for identity,item in state.items():
             if marker(root,identity).is_file():
                 continue
-            if item['状态']!='已下载' or item.get('DeepSeek状态') in ('已完成','失败','请求已发起'):
+            if item['状态']!='已下载' or item.get('DeepSeek状态') in ('已完成','失败','请求已发起','固定提示词，不自动改写'):
+                continue
+            policy=s.read(home/'自动工作.local.json')
+            if policy.get('提示词策略')=='全文固定':
+                item['DeepSeek状态']='固定提示词，不自动改写'
+                persist()
                 continue
             secret=os.environ.get('DEEPSEEK_API_KEY','')
             if not secret:
@@ -192,13 +197,9 @@ def watch(home, config, stop, log):
                 continue
             item=state[checksum]
             if item['状态']=='等待网页修复':
-                waiting=Path(item.get('网页修复目录',''))
-                if not any((waiting/name).is_file() for name in ('修复完成.png','修复完成.jpg','修复完成.jpeg','修复完成.webp')):
-                    continue
-                signature=[(p.name,p.stat().st_size,p.stat().st_mtime_ns) for p in waiting.glob('修复完成.*')]
-                if item.get('已检查修复版本')==[list(row) for row in signature]:
-                    continue
-                item['已检查修复版本']=[list(row) for row in signature]
+                item['状态']='等待处理'
+                item.pop('错误',None)
+                item.pop('已检查修复版本',None)
             latest=s.read(home/'自动工作.local.json')
             product=Path(latest.get('产品合图',str(product)))
             cloud=s.read(mapping_path)
@@ -225,11 +226,19 @@ def watch(home, config, stop, log):
                     item['错误']='提示词规范原文校验失败。'
                     persist()
                     continue
+                if latest.get('提示词策略')=='全文固定':
+                    if '【' in guide:
+                        item['状态']='待完善模板'
+                        item['错误']='固定提示词仍有待填写字段，请确认具体台词与食材；已禁止自动重写和提交。'
+                        persist()
+                        continue
+                    rendered=guide
+                    guide=None
                 prompt_key=os.environ.get('DEEPSEEK_API_KEY','')
                 if not prompt_key:
                     credential=subprocess.run(['/usr/bin/security','find-generic-password','-s','H3Studio.DeepSeek','-a',os.environ.get('USER','user'),'-w'],capture_output=True,text=True)
                     prompt_key=credential.stdout.strip() if credential.returncode==0 else ''
-                if not prompt_key:
+                if not prompt_key and rendered is None:
                     item['状态']='待DeepSeek密钥'
                     persist()
                     continue
@@ -351,6 +360,8 @@ def watch(home, config, stop, log):
                             persist()
                         prompt=rendered if rendered is not None else (mapping_path.parent/binding['textFile']).read_text('utf-8')
                         dest=pack/'自动提交提示词.txt'
+                        from subtitle_policy import enforce
+                        prompt=enforce(prompt)
                         s.write(dest,prompt)
                         binding['textFile']=dest.relative_to(batch).as_posix()
                     elif 'file' in binding:
