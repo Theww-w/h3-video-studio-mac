@@ -39,6 +39,8 @@ def payload(batch):
     validate_shots(plan)
     if not 4<=duration<=15 or duration!=int(duration):raise ValueError('Seedance 2.0 需要4–15整数秒，请在创作设置修改；不会自动拆分扣费。')
     from doubao_skill import outgoing_prompt
+    from narration_sync import validate as validate_sync
+    validate_sync(plan)
     text=(batch/'H3参考包/本视频专属提示词.txt').read_text('utf-8')
     content=[{'type':'text','text':outgoing_prompt(batch,text)}]
     for value in job.get('固定优胜参考图') or job['图片']:

@@ -905,7 +905,7 @@ def gui():
             if creative_file.is_file():items.update(read(creative_file))
             progress=[]
             for ident,row in items.items():
-                if row.get('状态') not in ('已下载','已取消','处理失败','云端失败','云端已完成，后续已取消'):
+                if row.get('状态') not in ('已下载','已取消','处理失败','云端失败','云端已完成，后续已取消','云端任务不存在，后续已取消'):
                     progress.append(str(row.get('源文件',ident)).split(' · ')[0]+' · '+row.get('状态','')+' · '+str(row.get('DeepSeek状态','')))
                 if row.get('错误') or row.get('DeepSeek错误'):
                     folder=Path(row.get('批次',''))
@@ -1429,12 +1429,19 @@ def gui():
             identities.update(path.stem for path in (root/'重新生成请求').glob('*.json'))
         for identity in identities:
             item=state.get(identity,{})
-            if item.get('状态') in ('已下载','已取消','云端失败','云端已完成，后续已取消'):
+            if item.get('状态') in ('已下载','已取消','云端失败','云端已完成，后续已取消','云端任务不存在，后续已取消'):
                 continue
             request_cancel(root,identity)
-        status.config(text='已请求取消。云端任务会核对取消结果，已经完成的文件会保留。')
+            if identity in creative_state:
+                from creative_versions import update_queue
+                update_queue(root,identity,状态='取消中',DeepSeek状态='本地后续步骤已取消')
+                batch=Path(item['批次'])
+                if (batch/'RunningHub任务.json').exists():
+                    from cancellation import dispatch
+                    threading.Thread(target=dispatch,args=(batch,),daemon=True).start()
+        status.config(text='已立即停止本地后续步骤并发送云端取消；云端是否停止以核对结果为准。')
         for identity in identities & set(creative_state):
-            if creative_state[identity].get('状态') not in ('已下载','已取消','云端失败','云端已完成，后续已取消'):
+            if creative_state[identity].get('状态') not in ('已下载','已取消','云端失败','云端已完成，后续已取消','云端任务不存在，后续已取消'):
                 from creative_versions import launch
                 launch(HOME,Path(creative_state[identity]['批次']))
         if identities-set(creative_state) and (monitor_stop is None or monitor_stop.is_set()):

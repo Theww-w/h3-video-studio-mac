@@ -118,6 +118,9 @@ def create(home,reference,images,brief,parent=None,feedback='',unlock=False):
             from reference_nine import identity
             guide=identity(guide,selected)+'\n\nsummary:'+guide.split('summary:',1)[1]
             save(batch/'九图映射.json',selected)
+        from h3_product_rules import applies,RULES,VERSION
+        h3_guard=provider=='RunningHub' and applies(guide)
+        if h3_guard:guide+='\n'+RULES
         (batch/'固定产品动作基线.txt').write_text(guide,encoding='utf-8')
         cloud={}
         if provider=='RunningHub':
@@ -126,8 +129,10 @@ def create(home,reference,images,brief,parent=None,feedback='',unlock=False):
                 cloud=read(Path(config['云端配置']));graph_source=Path(cloud['graphFile'])
             shutil.copy2(graph_source,batch/'基础工作流.json')
             cloud=read(Path(config['云端配置']))
-        pinned=read(root/'创作优胜版.json',{}) if not unlock and not feedback and not selected else {}
+        pinned={}  # Each new version calls DeepSeek against the immutable scene skeleton.
         if pinned and read(Path(pinned['批次'])/'创作任务.json',{}).get('视频生成渠道','RunningHub')!=provider:pinned={}
+        if pinned and h3_guard and read(Path(pinned['批次'])/'创作任务.json',{}).get('H3结构约束版本')!=VERSION:pinned={}
+        if pinned and read(Path(pinned['批次'])/'创作任务.json',{}).get('口播同步规范')!='v1':pinned={}
         if pinned and requested is not None:
             fixed_plan=read(pinned.get('策划',''),{})
             if abs(float(fixed_plan.get('duration',-100))-requested)>.05:pinned={}
@@ -136,7 +141,7 @@ def create(home,reference,images,brief,parent=None,feedback='',unlock=False):
             try:validate_shots(read(pinned.get('策划',''),{}))
             except (ValueError,KeyError,TypeError):pinned={}
         if pinned and not Path(pinned.get('提示词','')).is_file():raise ValueError('固定优胜版原文缺失，请恢复固定文件或勾选重新设计。')
-        job={'豆包账号模型':config.get('豆包账号模型','Seedance 2.0 Mini'),'视频生成渠道':provider,'豆包模型':config.get('豆包模型','doubao-seedance-2-0-260128'),'视频类型':config.get('视频类型','功能演示'),'编号':number,'root':str(root),'identity':'creative_'+batch.name,'产品':config.get('产品','产品'),'平台':'AI创作','参考视频':str(source) if source else None,'图片':assets,'创意要求':brief.strip(),'基线版本':baseline,'优化父版':str(parent) if parent else None,'优化反馈':feedback,'指定秒数':requested,'九图模式':bool(selected),'固定优胜版':pinned.get('批次'),'固定优胜提示词':pinned.get('提示词'),'固定优胜SHA256':pinned.get('SHA256'),'固定优胜策划':pinned.get('策划'),'固定优胜参考图':pinned.get('图片',[]),'host':cloud.get('host','www.runninghub.cn'),'workflowId':cloud.get('workflowId',''),'instanceType':cloud.get('instanceType','plus'),'outputNode':cloud.get('outputNode',''),'创建时间':time.time()}
+        job={'口播同步规范':'v1','H3结构约束版本':VERSION if h3_guard else None,'豆包账号模型':config.get('豆包账号模型','Seedance 2.0 Mini'),'视频生成渠道':provider,'豆包模型':config.get('豆包模型','doubao-seedance-2-0-260128'),'视频类型':config.get('视频类型','功能演示'),'编号':number,'root':str(root),'identity':'creative_'+batch.name,'产品':config.get('产品','产品'),'平台':'AI创作','参考视频':str(source) if source else None,'图片':assets,'创意要求':brief.strip(),'基线版本':baseline,'优化父版':str(parent) if parent else None,'优化反馈':feedback,'指定秒数':requested,'九图模式':bool(selected),'固定优胜版':pinned.get('批次'),'固定优胜提示词':pinned.get('提示词'),'固定优胜SHA256':pinned.get('SHA256'),'固定优胜策划':pinned.get('策划'),'固定优胜参考图':pinned.get('图片',[]),'host':cloud.get('host','www.runninghub.cn'),'workflowId':cloud.get('workflowId',''),'instanceType':cloud.get('instanceType','plus'),'outputNode':cloud.get('outputNode',''),'创建时间':time.time()}
         if provider in ('豆包API','豆包网页登录'):
             from doubao_skill import snapshot
             job['豆包策划Skill']=snapshot(home,batch)
@@ -244,10 +249,23 @@ def plan_version(batch):
         from doubao_skill import planning_rules
         instruction+=planning_rules(batch)
         instruction+=' 当前模型Seedance 2.0，只允许4–15整数秒；当前指定秒数优先。原基线30秒时间表不适用，仅保留产品身份与物理动作。不要强制展示六种果蔬，按时长选少量动作，完整开瓶可跨多个连续短镜，每镜1–2秒，不能保留旧模板单镜4秒以上的规则。'+RULES
+    if job.get('H3结构约束版本'):
+        from h3_product_rules import RULES
+        instruction+=' 以下H3产品结构约束固定不变，分镜不得违背：'+RULES
+    from narration_sync import RULES as sync_rules
+    instruction+=' '+sync_rules
+    from fixed_creative_plan import target,RULES as fixed_rules
+    fixed_target=target(batch,job)
+    instruction+=' '+fixed_rules+' 以上固定模式覆盖此前要求更换场景、时长或留空口播的规则。首次策划也必须固定开头与结尾完整产品展示。'
+    if fixed_target:content.append({'type':'text','text':'本次固定策划，食材已轮换，只填口播，不更改其他镜头字段：'+json.dumps(fixed_target,ensure_ascii=False)})
     draft=ask(content,instruction,batch/'费用')
     save(batch/'创作策划_模型原始返回.json',draft)
     def checked(value):
-        validate_plan(value,None if job.get('优化反馈') else previous,job.get('指定秒数'))
+        validate_plan(value,None,job.get('指定秒数'))
+        from fixed_creative_plan import check
+        check(value,fixed_target)
+        from narration_sync import validate as validate_sync
+        validate_sync(value)
         if job.get('视频生成渠道') in ('豆包API','豆包网页登录'):
             from seedance_2 import validate_shots
             validate_shots(value)
@@ -266,6 +284,8 @@ def plan_version(batch):
         fixed=ask(repair_content,instruction+' 这是一次格式纠错，不扩展创意。返回修正后的完整JSON。',batch/'费用')
         save(batch/'创作策划_纠错返回.json',fixed)
         plan=checked(fixed)
+    from fixed_creative_plan import persist
+    persist(job,plan)
     save(batch/'创作策划.json',plan);return plan
 
 
@@ -299,6 +319,10 @@ def render(guide,plan,has_video=True):
     for i,shot in enumerate(plan['shots'],1):parts.append(f'[Shot {i}] {shot["start"]}–{shot["end"]} seconds. {shot["visual"]}\nVoiceover: <d>[Chinese] {shot["voiceover"]}</d>')
     if 'peeler' in identity.lower() and 'smile' in identity.lower():parts.append('Bottle-opener function supplied by the user: the smile-shaped mouth cutout is a crown-cap opener. Follow the fixed baseline: when opening is required, the lower smile-mouth opening engages beneath the crown-cap rim before levering. Never use the peeling blade or handle hanging hole.')
     parts+=['Physical action rules:\n'+physical,'overall_soundscape:\nOne consistent adult Mandarin female voice suitable for a short-form kitchen product demonstration: warm, approachable, clear, relaxed but lively, with natural pitch variation, conversational phrasing and gentle emphasis on visible results. No robotic reading, announcer shouting, exaggerated sales chant or monotone enumeration. Read only tagged Chinese lines once, with short breath pauses and room for action sounds; never stretch syllables, repeat words or rush the ending. Match each line to its ingredient and finish it within the shot. Off-screen voice only. Keep voice foregrounded and stable across cuts. Soft realistic peeling sounds only at blade contact, one cap pop at actual release. No harsh metallic snips for the peeler. No invented speech or subtitles.','non_diegetic_music:\nA very quiet light, clean rhythmic instrumental bed without vocals, suitable for a warm kitchen demonstration. Music automatically ducks under speech, never masks consonants, and does not force a faster speaking rhythm. Preserve subtle room tone and synchronized scraping/cap sounds; avoid sudden loud hits or abrupt volume changes.']
+    from h3_product_rules import applies,RULES
+    if applies(guide) and 'H3固定削皮器结构约束' in guide:parts.append(RULES)
+    from narration_sync import contract
+    parts.append(contract(plan))
     rendered=enforce('\n\n'.join(parts))
     if '<Picture 9>' in identity:
         rendered+='\nClosing logo exception: reproduce only the original Picture 9 logo as a small static brand mark in the closing frame; preserve glyphs and colors. No other captions, titles or spoken subtitles.\n'
@@ -315,7 +339,8 @@ def prepare_graph(batch,plan,prompt):
             guide=(batch/'固定产品动作基线.txt').read_text('utf-8')
             identity=guide.split('summary:',1)[0].split('<Subject 2>',1)[0]
             physical=guide.split('Physical action rules:',1)[1].split('overall_soundscape:',1)[0]
-            prompt=identity+'\nPhysical action rules:\n'+physical+'\n图片顺序仅作静态参考，不要求每张都入镜。\n'+json.dumps(plan,ensure_ascii=False)
+            from narration_sync import contract
+            prompt=identity+'\nPhysical action rules:\n'+physical+'\n图片顺序仅作静态参考，不要求每张都入镜。\n'+json.dumps(plan,ensure_ascii=False)+contract(plan)
         (folder/'本视频专属提示词.txt').write_text(seed_prompt(prompt),encoding='utf-8')
         (batch/'Seedance2固定规范.txt').write_text(RULES,encoding='utf-8')
         save(batch/'runninghub.local.json',{'provider':'Doubao'})
@@ -370,9 +395,23 @@ def inspect_current(batch):
             local=read(batch/'runninghub.local.json',{})
             images=[str(batch/x['file']) for x in local.get('inputs',[]) if 'file' in x][:1]
         for image in images[:1]:content+=image_content(image,'产品身份依据，只核对产品外观')
+        from narration_sync import evidence
+        sync=evidence(batch,clip,read(batch/'创作策划.json',{}))
+        content.append({'type':'text','text':'本条实际音频的本机识别证据：'+json.dumps(sync,ensure_ascii=False)})
+        if sync.get('状态')=='本机识别完成':
+            import studio as station
+            from narration_sync import FOODS
+            samples=[]
+            for row in sync.get('实际口播时间点',[]):
+                if any(name in row['text'] for name in FOODS):
+                    at=min(max(0,float(row['second'])+float(row['duration'])/2),max(0,duration-.05))
+                    if all(abs(at-old)>.4 for old in samples):
+                        target=folder/f'食材口播同期_{len(samples)+1}.png';station.frame(clip,at,target)
+                        content+=image_content(target,f'实际口播“{row["text"]}”对应约{at:.2f}秒的成片画面；仅据画面核对，不以计划代替证据。');samples.append(at)
+                    if len(samples)>=6:break
         from prompt_review import submitted_prompt
         content.append({'type':'text','text':'实际提交提示词，仅代表创作意图，不能作为实际画面证据：'+submitted_prompt(batch)})
-        report=ask(content,'只检查当前AI生成成片，不和任何原视频或上一版比较。根据带时间点的采样画面检查产品变形、手指异常、工具接触与动作因果、食材凭空分离、重复动作、穿模、场景不连续、画面字幕。Logo为次要问题。只报告有证据的问题，不编造。根据实际问题给局部提示词优化建议，保留正确产品结构和正常动作，不建议无关的大幅改写。输入不是完整视频也没有音频，不能声称听过声音、逐帧检查通过或保证没有穿帮。返回JSON：summary字符串，issues数组（每项start/end秒、problem、evidence、suggestion、confidence为high/medium/low），prompt_suggestions字符串数组，limitations字符串数组。',batch/'费用')
+        report=ask(content,'只检查当前AI生成成片，不和任何原视频或上一版比较。根据带时间点的采样画面检查产品变形、手指异常、工具接触与动作因果、食材凭空分离、重复动作、穿模、场景不连续、画面字幕。若参考产品为笑脸削皮器，重点核对开瓶镜头是否保留完整原刀头、顶端削皮刃、两个眼孔和原尺寸封闭笑脸孔；不得扩大笑脸、删去刀头或变成C形缺口。检查原开瓶结构是否先卡住盖沿再撬起、盖子是否提前悬空或穿过实心金属；看不到接触点则说明无法确认，不臆测。Logo为次要问题。只报告有证据的问题，不编造。根据实际问题给局部提示词优化建议，保留正确产品结构和正常动作，不建议无关的大幅改写。输入包含采样画面与本机口播识别结果（如成功）。识别成功时，逐项按实际台词时间核对同一时间采样画面的食材与动作，报告说苹果却削冬瓜、台词跨食材切换、漏读等有证据的错配；ASR错字或采样间隙只能列疑点。识别未完成时必须在limitations注明无法验证音画同步，不能当作通过。你没有直接听音频，不评判音色和音质；不能声称逐帧检查通过或保证没有穿帮。返回JSON：summary字符串，issues数组（每项start/end秒、problem、evidence、suggestion、confidence为high/medium/low），prompt_suggestions字符串数组，limitations字符串数组。',batch/'费用')
         if not isinstance(report.get('summary'),str) or not isinstance(report.get('issues'),list):raise ValueError('AI检查返回格式异常。')
         for row in report['issues']:
             a,b=row.get('start'),row.get('end')
@@ -471,6 +510,11 @@ def run(batch):
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:return
         def state(status,**extra):update_queue(root,identity,状态=status,**extra)
+        def wait_cloud(seconds=20):
+            deadline=time.monotonic()+seconds
+            while time.monotonic()<deadline:
+                if cancel.exists():return
+                time.sleep(min(.2,max(0,deadline-time.monotonic())))
         def check_cancel():
             if cancel.exists():state('已取消',DeepSeek状态='已取消',完成时间=time.time());return True
             return False
@@ -480,8 +524,8 @@ def run(batch):
                 sent=False
                 while True:
                     status,sent=cloud_state(batch,key('Doubao' if job.get('视频生成渠道')=='豆包API' else 'RunningHub'),sent);state(status,DeepSeek状态='已取消')
-                    if status in ['已取消','云端失败','云端已完成，后续已取消']:return
-                    time.sleep(20)
+                    if status in ['已取消','云端失败','云端已完成，后续已取消','云端任务不存在，后续已取消']:return
+                    time.sleep(2)
             if check_cancel():return
             state('DeepSeek策划',开始时间=read(root/'创作队列.json',{}).get(identity,{}).get('开始时间',time.time()))
             plan=read(batch/'创作策划.json')
@@ -527,7 +571,9 @@ def run(batch):
                 if cancel.exists():
                     from cancellation import cloud_state
                     status,sent=cloud_state(batch,secret,sent);state(status,DeepSeek状态='已取消')
-                    if status in ['已取消','云端失败','云端已完成，后续已取消']:return
+                    if status in ['已取消','云端失败','云端已完成，后续已取消','云端任务不存在，后续已取消']:return
+                    time.sleep(2)
+                    continue
                 try:
                     if doubao:
                         from seedance_2 import query
@@ -535,7 +581,7 @@ def run(batch):
                     else:response=rh.post(job['host'],secret,'/openapi/v2/query',{'taskId':task})
                 except (OSError,ValueError) as error:
                     state('已提交',DeepSeek状态='云端查询断线，20秒后自动续查',查询错误=str(error).replace(secret,'[redacted]')[:300])
-                    time.sleep(20)
+                    wait_cloud()
                     continue
                 save(batch/'云端状态.json',response);status=response.get('status')
                 if status=='SUCCESS':
@@ -548,11 +594,11 @@ def run(batch):
                         if not downloaded:raise ValueError('云端成片尚未就绪。')
                     except (OSError,ValueError) as error:
                         state('云端完成，下载重试中',DeepSeek状态='20秒后自动续传',查询错误=str(error).replace(secret,'[redacted]')[:300])
-                        time.sleep(20)
+                        wait_cloud()
                         continue
                     state('已下载',完成时间=time.time(),下载完成时间=time.time());break
                 if status in ['FAILED','CANCELLED','CANCELED']:state('云端失败' if status=='FAILED' else '已取消',错误=str(response.get('failedReason') or response.get('errorMessage') or response.get('error')),完成时间=time.time());return
-                time.sleep(20)
+                wait_cloud()
             if cancel.exists():return
             try:
                 state('AI检查成片',DeepSeek状态='AI检查中')
@@ -592,7 +638,7 @@ def delete_version(home,batch):
     with (root/'创作队列.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX);state=read(path,{})
         row=state.get(job['identity'],{})
-        if row.get('状态') not in ['已下载','云端失败','已取消','云端已完成，后续已取消','处理失败']:raise ValueError('请先取消任务并确认终态。')
+        if row.get('状态') not in ['已下载','云端失败','已取消','云端已完成，后续已取消','云端任务不存在，后续已取消','处理失败']:raise ValueError('请先取消任务并确认终态。')
         with (batch/'运行.lock').open('a') as worker:
             try:fcntl.flock(worker,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:raise ValueError('任务仍在运行，请稍后清理。')
