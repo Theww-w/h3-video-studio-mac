@@ -1,5 +1,5 @@
 """Clear completed queue rows only after two verified output copies exist."""
-import fcntl
+import file_lock as fcntl
 import json
 import shutil
 import time

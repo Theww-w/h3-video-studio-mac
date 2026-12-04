@@ -6,6 +6,7 @@ import cv2
 import onnxruntime as ort
 from PIL import Image, ImageOps, ImageDraw
 from reference_download import download_reference
+from platform_support import open_path,save_service_key
 
 HOME = Path(__file__).resolve().parent
 ROOT = HOME/'批次'
@@ -144,7 +145,7 @@ def import_h3_workflow(path):
     return (*bindings,outputs[0])
 
 def approve_for_long_video(batch, clip):
-    import fcntl
+    import file_lock as fcntl
     lock=HOME/"长片合并.lock"
     with lock.open("a") as stream:
         fcntl.flock(stream,fcntl.LOCK_EX)
@@ -679,6 +680,8 @@ def demo():
     return ['双铃闹钟（测试）','离线演示','本项目自制图形与测试音',d/'ref.mp4',sorted(d.glob('*.png')), [d/(k+'.mp4') for k in 'ABC']]
 
 def gui():
+    from platform_support import ensure_config
+    ensure_config(HOME)
     import tkinter as tk
     from tkinter import ttk, filedialog as fd, messagebox as mb, simpledialog
     win=tk.Tk()
@@ -690,6 +693,9 @@ def gui():
     win.configure(bg=base)
     style=ttk.Style(win)
     style.theme_use('clam')
+    style.configure('TScrollbar',arrowsize=0,width=9,borderwidth=0,troughcolor='#10271f',background='#406756',lightcolor='#406756',darkcolor='#406756')
+    style.map('TScrollbar',background=[('active','#83f4a0')])
+
     def font(size,b=False): return ('PingFang SC' if sys.platform=='darwin' else 'Microsoft YaHei UI',-size,'bold' if b else 'normal')
     from PIL import ImageDraw, ImageTk
     button_images=[]
@@ -836,7 +842,7 @@ def gui():
     inputs_shell.pack(fill='x',pady=(16,20))
     input_buttons=panel(input_area)
     input_buttons.pack(fill='x')
-    input_hint=label(input_area,'有产品图片即可创作；对标视频选填。点“一键创作1版”自动策划、生成和检查成片。',13,muted)
+    input_hint=label(input_area,'有产品图片即可创作；对标视频选填。点「快速创作」选择图片和生成平台。',13,muted)
     input_hint.pack(anchor='w',pady=(14,0))
     queue_heading=panel(main,base)
     queue_heading.pack(fill='x',pady=(0,12))
@@ -877,7 +883,7 @@ def gui():
             return
         folder=queue_paths.get(selection[0])
         if folder:
-            subprocess.Popen(['/usr/bin/open',str(folder)])
+            open_path(str(folder))
     queue.bind('<Double-1>',open_selected)
     footer_shell,footer_surface=rounded_panel(main,padx=14,pady=12)
     footer_shell.pack(fill='x',pady=(16,0))
@@ -1504,12 +1510,12 @@ def gui():
         ttk.Checkbutton(form,text='满意视频自动合并为 2–3 分钟长片（保留全部短视频）',variable=auto_merge).pack(anchor='w',pady=(12,0))
         label(form,'仅在预览中点“满意”后收录；同产品同平台按确认顺序拼接，满 120 秒导出。',12,muted).pack(anchor='w',pady=(6,0))
         def configure_runninghub():
-            secret=simpledialog.askstring('导入 RunningHub API','粘贴 RunningHub API Key，仅保存到本机钥匙串。',show='*',parent=form)
+            secret=simpledialog.askstring('导入 RunningHub API','粘贴 RunningHub API Key，Mac存入钥匙串；Windows仅本次运行使用。',show='*',parent=form)
             if not secret:return
             secret=secret.strip()
             if any(c.isspace() for c in secret) or not 16<=len(secret)<=256:
                 return mb.showerror('RunningHub','请粘贴完整的 API Key，不要粘贴链接或工作流 ID。',parent=form)
-            result=subprocess.run(['/usr/bin/security','add-generic-password','-U','-s','H3Studio.RunningHub','-a',os.environ.get('USER','user'),'-w',secret],capture_output=True)
+            result=save_service_key('RunningHub',secret)
             if result.returncode:
                 return mb.showerror('RunningHub','钥匙串保存失败。',parent=form)
             os.environ['RUNNINGHUB_API_KEY']=secret
@@ -1545,7 +1551,7 @@ def gui():
                 secret=validate_deepseek_key(secret)
             except ValueError as error:
                 return mb.showerror('DeepSeek',str(error),parent=form)
-            result=subprocess.run(['/usr/bin/security','add-generic-password','-U','-s','H3Studio.DeepSeek','-a',os.environ.get('USER','user'),'-w',secret],capture_output=True)
+            result=save_service_key('DeepSeek',secret)
             if result.returncode:
                 mb.showerror('DeepSeek','钥匙串保存失败。',parent=form)
             else:
@@ -1915,11 +1921,11 @@ def gui():
     button(bar,'只做参考包',lambda:start('pack'),'Soft',11).pack(side='right',padx=10)
     button(bar,'运行样片',lambda:start('demo'),'Plain').pack(side='left')
     button(utility,'费用统计',cost_settings,'Dark').pack(side='left',padx=(8,0))
-    button(utility,'生成设置',automatic_settings,'Dark').pack(side='left',padx=(8,0))
+    button(utility,'创作与生成设置',lambda:unified_settings(),'Dark').pack(side='left',padx=(8,0))
     def open_fixed_assets():
         config=read(HOME/'自动工作.local.json')
         folder=config.get('固定图文批次')
-        if folder and Path(folder).is_dir():subprocess.Popen(['/usr/bin/open',folder])
+        if folder and Path(folder).is_dir():open_path(folder)
         else:mb.showinfo('固定图文素材','尚未设置固定图文素材。',parent=win)
     button(production,'固定图文素材',open_fixed_assets,'Dark').pack(side='left',padx=(8,0))
     upload_button=button(input_buttons,'设置参考图片',upload_local_videos,'Soft',16)
@@ -1935,6 +1941,10 @@ def gui():
             launch(HOME,batch)
             status.config(text='新版本已入队：DeepSeek策划 → 所选渠道生成 → AI检查当前成片。')
         except Exception as error:mb.showerror('一键创作',str(error),parent=win)
+
+    def unified_settings():
+        from unified_settings import open_settings
+        open_settings(win,HOME,creative_setup,automatic_settings)
 
     def creative_setup(run_after=False):
         config=read(HOME/'自动工作.local.json')
@@ -1953,16 +1963,16 @@ def gui():
         label(form,'内置Skill：豆包图生视频｜每镜1–2秒 · 自然口播 · 无字幕',11,muted).pack(anchor='w')
         def show_skill():
             import subprocess
-            subprocess.Popen(['/usr/bin/open',str(HOME/'skills/doubao-seedance-mp4/SKILL.md')])
+            open_path(str(HOME/'skills/doubao-seedance-mp4/SKILL.md'))
         ttk.Button(form,text='查看内置豆包 Skill',command=show_skill).pack(anchor='w',pady=4)
         model=tk.StringVar(value=config.get('豆包模型','doubao-seedance-2-0-260128'))
         ttk.Entry(form,textvariable=model).pack(fill='x')
         label(form,'豆包API：Seedance 2.0，4–15整数秒；需火山方舟开通模型权限。',11,muted).pack(anchor='w')
         def set_doubao_key():
-            secret=simpledialog.askstring('豆包 API 密钥','输入火山方舟API Key（保存在本机钥匙串）',show='*',parent=form)
+            secret=simpledialog.askstring('豆包 API 密钥','输入火山方舟API Key（Mac钥匙串／Windows当前运行）',show='*',parent=form)
             if not secret:return
             import subprocess,os
-            result=subprocess.run(['/usr/bin/security','add-generic-password','-U','-s','H3Studio.Doubao','-a',os.environ.get('USER','user'),'-w',secret.strip()],capture_output=True)
+            result=save_service_key('Doubao',secret.strip())
             status.config(text='豆包API密钥已保存。' if result.returncode==0 else '密钥保存失败，请检查钥匙串。')
         ttk.Button(form,text='配置豆包 API 密钥',command=set_doubao_key).pack(anchor='w',pady=4)
         def open_doubao():
@@ -1972,7 +1982,8 @@ def gui():
         ttk.Button(form,text='打开豆包账号网页',command=open_doubao).pack(anchor='w',pady=4)
         def open_client():
             import subprocess
-            subprocess.Popen(['/usr/bin/open','-a','Doubao'])
+            from desktop_doubao import launch
+            launch()
             status.config(text='已打开本机豆包客户端，登录与生成状态以客户端显示为准。')
         ttk.Button(form,text='打开已登录豆包客户端',command=open_client).pack(anchor='w',pady=4)
         label(form,'对标视频（选填，可留空）',13,muted).pack(anchor='w',pady=(0,4))
@@ -2057,10 +2068,70 @@ def gui():
         creative_download_references(urls)
 
     def one_click_creative():
-        config=read(HOME/'自动工作.local.json')
-        images=config.get('创作参考图片') or config.get('固定参考图') or config.get('产品图片',[])
-        if not images or any(not Path(p).is_file() for p in images):return creative_setup(True)
-        launch_creative(config.get('创作参考视频') or None,config.get('创作参考图片') or config.get('固定参考图',[]),config.get('创作要求',''),unlock=config.get('创作允许重新设计',False))
+        config_path=HOME/'自动工作.local.json'
+        config=read(config_path)
+        form=tk.Toplevel(win)
+        form.title('快速创作')
+        form.transient(win)
+        form.grab_set()
+        body=ttk.Frame(form,padding=20)
+        body.pack(fill='both',expand=True)
+        images=list(config.get('创作参考图片') or config.get('固定参考图') or config.get('产品图片',[]))
+        images=[p for p in images if Path(p).is_file()]
+        reference=tk.StringVar(value=config.get('创作参考视频',''))
+        provider=tk.StringVar(value=config.get('视频生成渠道','RunningHub'))
+        brief=tk.StringVar(value=config.get('创作要求',''))
+        selected=ttk.Label(body,wraplength=500)
+        def refresh():
+            selected.config(text=f'已选 {len(images)} 张 · 产品图：{Path(images[0]).name}' if images else '还未选择产品图')
+        def pick():
+            product=fd.askopenfilename(title='先选产品图',parent=form,filetypes=[('图片','*.png *.jpg *.jpeg *.webp')])
+            if not product:
+                return
+            other=fd.askopenfilenames(title='再选其他参考图，可取消跳过',parent=form,filetypes=[('图片','*.png *.jpg *.jpeg *.webp')])
+            images[:]=list(dict.fromkeys((product,*other)))
+            refresh()
+        def pick_video():
+            path=fd.askopenfilename(title='选择对标视频',parent=form,filetypes=[('视频','*.mp4 *.mov *.mkv *.webm')])
+            if path:reference.set(path)
+        ttk.Label(body,text='1. 选产品和参考图').pack(anchor='w')
+        ttk.Button(body,text='选择图片',command=pick).pack(anchor='w',pady=5)
+        selected.pack(anchor='w')
+        refresh()
+        video=ttk.Frame(body)
+        video.pack(fill='x',pady=8)
+        ttk.Button(video,text='添加对标视频（选填）',command=pick_video).pack(side='left')
+        ttk.Button(video,text='清空',command=lambda:reference.set('')).pack(side='left',padx=6)
+        ttk.Label(body,textvariable=reference,wraplength=500).pack(anchor='w')
+        ttk.Label(body,text='2. 选生成平台，写一句想拍什么').pack(anchor='w',pady=(14,4))
+        ttk.Combobox(body,state='readonly',values=['RunningHub','豆包API','豆包网页登录'],textvariable=provider).pack(fill='x')
+        ttk.Entry(body,textvariable=brief,width=62).pack(fill='x',pady=7)
+        def submit():
+            channel=provider.get()
+            if not 1<=len(images)<=9:
+                return mb.showerror('快速创作','请选择 1–9 张参考图，第一张必须是产品图。',parent=form)
+            ref=reference.get().strip()
+            if ref and not Path(ref).is_file():
+                return mb.showerror('快速创作','对标视频找不到，请重新选择或清空。',parent=form)
+            if channel=='RunningHub' and not Path(config.get('云端配置') or '').is_file():
+                path=fd.askopenfilename(title='首次绑定：选择已配置的 RunningHub 云端 JSON',parent=form,filetypes=[('JSON','*.json')])
+                if not path:return
+                config['云端配置']=path
+            if channel!='豆包网页登录':
+                for name in ('DEEPSEEK_API_KEY','RUNNINGHUB_API_KEY' if channel=='RunningHub' else 'DOUBAO_API_KEY'):
+                    if not os.getenv(name):
+                        key=simpledialog.askstring('本次 API 密钥',name+'（只在当前运行期间使用）',show='*',parent=form)
+                        if not key or not key.strip():return
+                        os.environ[name]=key.strip()
+                if not mb.askyesno('确认生成 1 条',f'通过 {channel} 生成 1 条视频，可能消耗额度。继续？',parent=form):
+                    return
+            config.update({'视频生成渠道':channel,'创作参考图片':images,'创作参考视频':ref,'创作要求':brief.get(),
+                           '九图模式':False,'随机20到30秒':channel=='RunningHub',
+                           '创作指定秒数':None if channel=='RunningHub' else 15})
+            save(config_path,config)
+            form.destroy()
+            launch_creative(ref or None,images,brief.get(),unlock=config.get('创作允许重新设计',False))
+        ttk.Button(body,text='3. 确认并创作 1 条',command=submit,style='Go.TButton').pack(anchor='e',pady=(14,0))
 
     def optimize_creative(batch):
         job_file=batch/'创作任务.json'
@@ -2108,18 +2179,249 @@ def gui():
 
     creative_row=panel(input_area)
     creative_row.pack(fill='x',pady=(12,0))
-    button(creative_row,'一键创作 1 版',one_click_creative,'Go',16).pack(side='left')
-    button(creative_row,'创作设置',lambda:creative_setup(False),'Soft').pack(side='left',padx=12)
-    label(creative_row,'AI创作 → AI看成片 → 优化或固定',13,muted).pack(side='left')
+    button(creative_row,'快速创作',one_click_creative,'Go',16).pack(side='left')
+    def open_lazy_mode():
+        current=read(HOME/'自动工作.local.json')
+        if not current.get('创作参考图片'):
+            mb.showinfo('先创建产品','请先上传产品图，生成两套提示词，再开启懒人模式。',parent=win)
+            return replace_product_with_ai()
+        from lazy_mode import open_dialog
+        open_dialog(win,HOME)
+    button(creative_row,'小白懒人模式',open_lazy_mode,'Go',16).pack(side='left',padx=8)
+    def replace_product_with_ai():
+        from product_replacement import open_dialog
+        def saved(identity,result):
+            profile_name.set(identity)
+            category_var.set(result['category']);model_var.set(result['model']);type_var.set(result['video_type']);refresh_profiles()
+            status.config(text='已切换新产品：'+result['model']+'，参考图、H3和豆包模板已同步保存。')
+            input_hint.config(text='H3随机20–30秒；豆包API与客户端固定15秒。')
+        open_dialog(win,HOME,saved)
+    button(creative_row,'AI一键换产品',replace_product_with_ai,'Go').pack(side='left',padx=8)
+    def edit_current_assets():
+        config=read(HOME/'自动工作.local.json')
+        if not config.get('固定模板配置'):
+            return replace_product_with_ai()
+        form=tk.Toplevel(win);form.title('更换图片与提示词');form.geometry('720x660')
+        body=ttk.Frame(form,padding=18);body.pack(fill='both',expand=True)
+        images=list(config.get('创作参考图片') or config.get('固定参考图') or config.get('产品图片',[]))
+        selected=tk.Listbox(body,height=6,selectmode='extended')
+        def refresh():
+            selected.delete(0,'end')
+            for i,path in enumerate(images,1):selected.insert('end',f'{i:02}  {Path(path).name}')
+        ttk.Label(body,text='参考图按顺序上传，第一张锁定产品身份').pack(anchor='w')
+        selected.pack(fill='x',pady=8);refresh()
+        tools=ttk.Frame(body);tools.pack(fill='x')
+        def replace():
+            form.destroy()
+            replace_product_with_ai()
+        def remove():
+            for i in reversed(selected.curselection()):images.pop(i)
+            refresh()
+        ttk.Button(tools,text='更换整套图片',command=replace).pack(side='left')
+        ttk.Button(tools,text='移除选中图片',command=remove).pack(side='left',padx=8)
+        ttk.Label(body,text='本轮提示词与画面要求（按图片编号填写）').pack(anchor='w',pady=(16,6))
+        text=tk.Text(body,wrap='word',height=13,undo=True)
+        text.pack(fill='both',expand=True)
+        field='豆包固定模板配置' if config.get('视频生成渠道') in ('豆包API','豆包网页登录') else '固定模板配置'
+        meta=Path(config.get(field) or config['固定模板配置'])
+        text.insert('1.0',(meta.parent/read(meta)['文件']).read_text('utf-8'))
+        def load():
+            filename=fd.askopenfilename(title='导入提示词',parent=form,filetypes=[('文本','*.txt *.md')])
+            if filename:
+                text.delete('1.0','end');text.insert('1.0',Path(filename).read_text('utf-8-sig'))
+        ttk.Button(body,text='导入提示词文件',command=load).pack(anchor='w',pady=6)
+        optimized_seconds=[None]
+        optimization_note=tk.StringVar(value='随机20–30秒，优化后回填文本。')
+        def optimize_prompt():
+            reference=text.get('1.0','end-1c')
+            if not reference.strip():return mb.showerror('提示词','请先填写参考提示词。',parent=form)
+            if not os.getenv('DEEPSEEK_API_KEY'):
+                key=simpledialog.askstring('DeepSeek API','输入本次密钥',show='*',parent=form)
+                if not key:return
+                os.environ['DEEPSEEK_API_KEY']=key.strip()
+            if not mb.askyesno('优化提示词','将把当前提示词与参考图发送至 DeepSeek，可能消耗额度。继续？',parent=form):return
+            images_snapshot=list(images)
+            optimize_button.configure(state='disabled');optimization_note.set('DeepSeek 正在优化…')
+            def done(result,error):
+                if not form.winfo_exists():return
+                optimize_button.configure(state='normal')
+                if error:return mb.showerror('优化失败',error,parent=form)
+                prompt,seconds=result
+                text.delete('1.0','end');text.insert('1.0',prompt)
+                optimized_seconds[0]=seconds;optimization_note.set(f'已优化为 {seconds} 秒，保存后用于本版创作。')
+            def worker():
+                try:
+                    from deepseek_prompt_edit import optimize
+                    result=optimize(reference,images_snapshot,HOME)
+                    win.after(0,done,result,None)
+                except Exception as error:win.after(0,done,None,str(error))
+            threading.Thread(target=worker,daemon=True).start()
+        optimize_button=ttk.Button(body,text='DeepSeek 优化 · 随机20–30秒',command=optimize_prompt)
+        optimize_button.pack(anchor='w',pady=4)
+        ttk.Label(body,textvariable=optimization_note).pack(anchor='w')
+
+        redesign=tk.BooleanVar(value=True)
+        ttk.Checkbutton(body,text='本次按新素材重新策划，不复用旧的固定优胜版',variable=redesign).pack(anchor='w')
+        def apply():
+            if not images or any(not Path(path).is_file() for path in images):
+                return mb.showerror('素材','请选择有效的产品图和参考图。',parent=form)
+            current=read(HOME/'自动工作.local.json')
+            current.update({'创作参考图片':images,'产品图片':images,'固定参考图':images,
+                            '产品合图':images[0],'九图模式':False,'创作要求':text.get('1.0','end-1c'),
+                            '创作允许重新设计':redesign.get()})
+            if optimized_seconds[0] is not None:
+                current.update({'随机20到30秒':True,'创作指定秒数':None})
+            from product_profiles import save_profile
+            provider=current.get('视频生成渠道','RunningHub')
+            field='豆包固定模板配置' if provider in ('豆包API','豆包网页登录') else '固定模板配置'
+            meta=Path(current.get(field) or current['固定模板配置'])
+            data=read(meta);prompt=text.get('1.0','end-1c')
+            (meta.parent/data['文件']).write_text(prompt,encoding='utf-8')
+            data['SHA256']=hashlib.sha256(prompt.encode()).hexdigest();save(meta,data)
+            current.update(save_profile(HOME,current['当前产品方案'],current))
+            save(HOME/'自动工作.local.json',current)
+            status.config(text='当前产品素材和提示词已更新，点快速创作可生成新版。')
+            form.destroy()
+        ttk.Button(body,text='保存当前素材和提示词',command=apply,style='Go.TButton').pack(anchor='e',pady=8)
+    button(creative_row,'更换图片与提示词',edit_current_assets,'Soft').pack(side='left',padx=8)
+
+
+
+    channel_row=panel(input_area)
+    channel_row.pack(fill='x',pady=(8,0))
+    current_channel=tk.StringVar(value=read(HOME/'自动工作.local.json').get('视频生成渠道','RunningHub'))
+    channel_note=label(channel_row,'',12,muted)
+    channel_buttons={}
+    def switch_api(name):
+        config=read(HOME/'自动工作.local.json')
+        config['视频生成渠道']=name
+        config['随机20到30秒']=name=='RunningHub'
+        if name=='豆包API':
+            config['创作指定秒数']=15
+        elif config.get('创作指定秒数',0)==10:
+            config['创作指定秒数']=None
+        save(HOME/'自动工作.local.json',config)
+        current_channel.set(name)
+        for key,control in channel_buttons.items():
+            control.configure(style=('Go' if key==name else 'Soft')+'.TButton')
+        channel_note.config(text='当前：'+name+(' · 随机20–30秒' if name=='RunningHub' else ' · 固定15秒'))
+    for name,title in [('RunningHub','RunningHub H3'),('豆包API','豆包 API')]:
+        control=button(channel_row,title,lambda n=name:switch_api(n),'Soft')
+        channel_buttons[name]=control
+        control.pack(side='left',padx=(0,8))
+    def configure_api():
+        form=tk.Toplevel(win);form.title('API 连接中心');form.configure(bg=base,padx=20,pady=18)
+        tabs=ttk.Notebook(form);tabs.pack(fill='both',expand=True)
+        entries={}
+        for title,variable,description in [
+            ('RunningHub','RUNNINGHUB_API_KEY','H3 云端工作流 · 产品图与宫格自动上传'),
+            ('豆包 API','DOUBAO_API_KEY','火山方舟视频生成 · 按模型权限调用'),
+            ('DeepSeek','DEEPSEEK_API_KEY','素材理解与提示词策划')]:
+            page=panel(tabs,base,padx=18,pady=18);tabs.add(page,text=title)
+            label(page,title,20,cyan,True).pack(anchor='w')
+            label(page,description,12,muted).pack(anchor='w',pady=(4,14))
+            label(page,'API Key',13,ink,True).pack(anchor='w')
+            value=tk.StringVar(value=os.getenv(variable,''))
+            entry=ttk.Entry(page,textvariable=value,show='*',width=55)
+            entry.pack(fill='x',pady=8)
+            visible=tk.BooleanVar()
+            ttk.Checkbutton(page,text='显示密钥',variable=visible,
+                            command=lambda e=entry,v=visible:e.configure(show='' if v.get() else '*')).pack(anchor='w')
+            note=label(page,'已在本次运行配置' if value.get() else '待配置',12,muted)
+            note.pack(anchor='w',pady=12)
+            def save_key(v=value,n=variable,l=note):
+                text=v.get().strip()
+                if not text:return mb.showerror('API 配置','请填写密钥。',parent=form)
+                os.environ[n]=text;l.configure(text='已保存到本次运行环境 · 尚未做联网校验')
+            button(page,'保存本次连接',save_key,'Go').pack(anchor='e')
+            entries[title]=page
+        selected='豆包 API' if current_channel.get()=='豆包API' else 'RunningHub'
+        tabs.select(entries[selected])
+        label(form,'密钥仅在当前工作站运行期间使用，关闭后需重新配置。',12,muted).pack(anchor='w',pady=(12,0))
+    button(channel_row,'API 连接中心',configure_api,'Soft').pack(side='left')
+    def use_doubao_desktop():
+        from desktop_doubao import launch
+        try:
+            launch()
+        except OSError as error:
+            return mb.showerror('豆包桌面端',str(error),parent=win)
+        config=read(HOME/'自动工作.local.json')
+        config['视频生成渠道']='豆包网页登录'
+        save(HOME/'自动工作.local.json',config)
+        current_channel.set('豆包网页登录')
+        for control in channel_buttons.values():control.configure(style='Soft.TButton')
+        channel_note.config(text='当前：豆包桌面端')
+        status.config(text='豆包已打开，快速创作会准备本次参考图与提示词发送包。')
+    button(channel_row,'豆包桌面端',use_doubao_desktop,'Soft').pack(side='left',padx=6)
+    def upload_and_generate():
+        config=read(HOME/'自动工作.local.json')
+        if config.get('视频生成渠道') not in ('RunningHub','豆包API'):
+            return mb.showinfo('自动上传','请先选择一个 API 平台。',parent=win)
+        values=fd.askopenfilenames(title='选择参考图（第一张为产品图，最多9张）',parent=win,
+                                  filetypes=[('图片','*.png *.jpg *.jpeg *.webp')])
+        if not values:return
+        if len(values)>9:return mb.showerror('参考图','最多选择9张。',parent=win)
+        if not mb.askyesno('上传并生成一条',f'将把这 {len(values)} 张图片上传到 {config["视频生成渠道"]}，并调用策划和生成 API，可能消耗额度。继续？',parent=win):
+            return
+        config['创作参考图片']=list(values)
+        config['九图模式']=False
+        save(HOME/'自动工作.local.json',config)
+        missing=[name for name in ('DEEPSEEK_API_KEY','RUNNINGHUB_API_KEY' if config['视频生成渠道']=='RunningHub' else 'DOUBAO_API_KEY') if not os.getenv(name)]
+        if missing:
+            configure_api()
+            if any(not os.getenv(name) for name in missing):
+                return mb.showinfo('自动上传','密钥尚未配置完成，素材已保留。',parent=win)
+        if config['视频生成渠道']=='RunningHub' and not Path(config.get('云端配置') or '').is_file():
+            return mb.showinfo('自动上传','请先在创作与生成设置绑定 RunningHub 工作流。素材已保存。',parent=win)
+        launch_creative(config.get('创作参考视频') or None,list(values),config.get('创作要求',''),
+                        unlock=config.get('创作允许重新设计',False))
+    button(channel_row,'上传素材并生成',upload_and_generate,'Go').pack(side='left',padx=8)
+    channel_note.pack(side='left',padx=8)
+    selected=current_channel.get()
+    for key,control in channel_buttons.items():
+        control.configure(style=('Go' if key==selected else 'Soft')+'.TButton')
+    channel_note.config(text='当前：'+selected)
+
     from product_profiles import catalog,VIDEO_TYPES
     profile_name=tk.StringVar(value=read(HOME/'自动工作.local.json').get('当前产品方案','削皮器'))
     from scroll_toolbar import create as scroll_toolbar
-    product_row=scroll_toolbar(input_area,base)
+    product_card=panel(input_area,'#14382d',padx=16,pady=12)
+    product_card.pack(fill='x',pady=(12,6))
+    label(product_card,'产品方案',18,'#b1ffd0',True).pack(anchor='w',pady=(0,8))
+    product_row=scroll_toolbar(product_card,'#14382d')
     category_var=tk.StringVar();model_var=tk.StringVar();type_var=tk.StringVar()
     selectors=[]
-    for title,variable,width in [('产品分类',category_var,12),('产品型号',model_var,22),('视频类型',type_var,13)]:
-        label(product_row,title,12,muted).pack(side='left',padx=(8,5))
-        box=ttk.Combobox(product_row,textvariable=variable,state='readonly',width=width);box.pack(side='left');selectors.append(box)
+    class CardSelector:
+        def __init__(self,parent,title,variable):
+            self.variable=variable
+            self.values=[]
+            self.frame=panel(parent,'#14382d')
+            self.frame.pack(side='left',padx=(0,6),pady=2)
+            label(self.frame,title,11,muted).pack(anchor='w',pady=(0,2))
+            self.button=button(self.frame,variable.get() or '选择'+title,self.open,'Soft',10)
+            self.button.pack(fill='x')
+            self.title=title
+            variable.trace_add('write',lambda *_:self.button.configure(text=variable.get() or '选择'+title))
+        def configure(self,values):
+            self.values=list(values)
+        def bind(self,*args):
+            pass
+        def open(self):
+            dialog=tk.Toplevel(win);dialog.title('选择'+self.title);dialog.configure(bg=base,padx=18,pady=16)
+            dialog.transient(win)
+            label(dialog,self.title,20,ink,True).pack(anchor='w',pady=(0,12))
+            query=tk.StringVar()
+            ttk.Entry(dialog,textvariable=query,width=42).pack(fill='x',pady=(0,10))
+            grid=panel(dialog,base);grid.pack(fill='both',expand=True)
+            def render(*_):
+                for child in grid.winfo_children():child.destroy()
+                for i,value in enumerate(v for v in self.values if query.get().casefold() in v.casefold()):
+                    def choose(v=value):
+                        self.variable.set(v);refresh_profiles();dialog.destroy()
+                    button(grid,value,choose,'Go' if value==self.variable.get() else 'Soft',18).grid(row=i//2,column=i%2,padx=4,pady=4,sticky='ew')
+            query.trace_add('write',render);render()
+    for title,variable in [('产品分类',category_var),('产品型号',model_var),('视频类型',type_var)]:
+        selectors.append(CardSelector(product_row,title,variable))
     def refresh_profiles(event=None):
         rows=catalog(HOME);categories=sorted({r['分类'] for r in rows});selectors[0].configure(values=categories)
         if category_var.get() not in categories:category_var.set(categories[0] if categories else '')
@@ -2214,20 +2516,21 @@ def gui():
                 folder=HOME/'产品档案'/uuid.uuid4().hex;folder.mkdir(parents=True)
                 (folder/'固定提示词.txt').write_text(text,encoding='utf-8');save(folder/'模板配置.json',{'文件':'固定提示词.txt','SHA256':hashlib.sha256(text.encode()).hexdigest(),'变量':{}})
                 config=read(HOME/'自动工作.local.json')
-                for key in ['固定分镜指定文件','固定分镜说明','九图产品图','九图酒瓶图','九图Logo图','水果参考图库','固定图文批次','Logo细节图']:config.pop(key,None)
+                for key in ['豆包固定模板配置','产品专属双模板','固定分镜指定文件','固定分镜说明','九图产品图','九图酒瓶图','九图Logo图','水果参考图库','固定图文批次','Logo细节图']:config.pop(key,None)
                 config.update({'九图模式':False,'产品':model,'产品图片':list(images),'固定参考图':list(images),'创作参考图片':list(images),'固定模板配置':str(folder/'模板配置.json'),'创作要求':'按参考图与已确认功能设计自然演示和口播。','创作功能规则':model,'创作参考视频':''})
                 from product_profiles import save_variant,switch
                 identity=save_variant(HOME,category,model,kind,config);switch(HOME,identity)
                 profile_name.set(identity);category_var.set(category);model_var.set(model);type_var.set(kind);refresh_profiles();form.destroy();status.config(text='新产品已保存并切换，可继续调整创作设置。')
             except (OSError,ValueError) as error:mb.showerror('新增产品',str(error),parent=form)
         ttk.Button(form,text='保存并切换产品',command=submit,style='Go.TButton').pack(anchor='e',pady=16)
-    button(queue_footer,'新增产品方案',add_product_profile,'Soft').pack(side='left',padx=8)
+    button(product_row,'＋ 上传新产品',replace_product_with_ai,'Go').pack(side='left',padx=8)
+    button(queue_footer,'新增产品方案',replace_product_with_ai,'Soft').pack(side='left',padx=8)
 
     def open_error_report():
         selected=queue.selection()
         if len(selected)!=1 or selected[0] not in queue_paths:return
         path=queue_paths[selected[0]]/'错误报告.txt'
-        if path.exists():subprocess.Popen(['/usr/bin/open',str(path)])
+        if path.exists():open_path(str(path))
         else:mb.showinfo('错误报告','这条任务暂无错误报告。',parent=win)
     button(queue_footer,'查看错误报告',open_error_report,'Plain').pack(side='left',padx=8)
 
@@ -2270,7 +2573,7 @@ def gui():
         if not feedback:
             return
         key=os.environ.get('DEEPSEEK_API_KEY','')
-        if not key:
+        if not key and sys.platform=='darwin':
             result=subprocess.run(['/usr/bin/security','find-generic-password','-s','H3Studio.DeepSeek','-a',os.environ.get('USER','user'),'-w'],capture_output=True,text=True)
             key=result.stdout.strip() if result.returncode==0 else ''
         if not key:
@@ -2356,8 +2659,8 @@ def gui():
             body.configure(yscrollcommand=scroll.set);body.pack(fill='both',expand=True)
             body.insert('1.0',(folder/'口播对比.txt').read_text('utf-8'));body.configure(state='disabled')
             bar=ttk.Frame(form);bar.pack(fill='x',padx=16,pady=12)
-            ttk.Button(bar,text='播放成片音频',command=lambda:subprocess.Popen(['/usr/bin/open',str(folder/'成片音频.wav')])).pack(side='left')
-            ttk.Button(bar,text='打开检查文件夹',command=lambda:subprocess.Popen(['/usr/bin/open',str(folder)])).pack(side='left',padx=12)
+            ttk.Button(bar,text='播放成片音频',command=lambda:open_path(str(folder/'成片音频.wav'))).pack(side='left')
+            ttk.Button(bar,text='打开检查文件夹',command=lambda:open_path(str(folder))).pack(side='left',padx=12)
         def work():
             try:
                 from audio_review import review
@@ -2452,3 +2755,4 @@ def gui():
 if __name__=='__main__':
     if '--demo' in sys.argv: print(run(*demo()))
     else: gui()
+

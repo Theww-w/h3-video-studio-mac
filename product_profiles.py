@@ -1,7 +1,7 @@
 """Local product profiles never contain API credentials."""
 import json,shutil,time
 from pathlib import Path
-FIELDS=['随机20到30秒','固定分镜指定文件','固定分镜说明','产品分类','产品型号','视频类型','创作允许重新设计','九图模式','九图产品图','九图酒瓶图','九图Logo图','水果参考图库','产品','平台','素材目录','产品图片','产品合图','Logo细节图','固定模板配置','固定图文批次','固定参考图','创作参考图片','创作要求','创作功能规则','创作参考视频','创作指定秒数']
+FIELDS=['豆包固定模板配置','产品专属双模板','随机20到30秒','固定分镜指定文件','固定分镜说明','产品分类','产品型号','视频类型','创作允许重新设计','九图模式','九图产品图','九图酒瓶图','九图Logo图','水果参考图库','产品','平台','素材目录','产品图片','产品合图','Logo细节图','固定模板配置','固定图文批次','固定参考图','创作参考图片','创作要求','创作功能规则','创作参考视频','创作指定秒数']
 def save_profile(home,name,config):
  folder=Path(home)/'产品方案'/name;folder.mkdir(parents=True,exist_ok=True)
  data={k:config[k] for k in FIELDS if k in config}
@@ -14,14 +14,17 @@ def save_profile(home,name,config):
     dst=folder/(field+str(i)+src.suffix);shutil.copy2(src,dst) if src.resolve()!=dst.resolve() else None;paths.append(str(dst.resolve()))
   data[field]=paths
  if data.get('产品图片'):data['产品合图']=data['产品图片'][0]
- template=Path(data.get('固定模板配置',''))
- if template.is_file():
-  d=json.loads(template.read_text());src=template.parent/d['文件'];dst=folder/'固定提示词.txt';shutil.copy2(src,dst) if src.resolve()!=dst.resolve() else None;d['文件']=dst.name;(folder/'模板配置.json').write_text(json.dumps(d,ensure_ascii=False,indent=2));data['固定模板配置']=str((folder/'模板配置.json').resolve())
+ for field,stem in [('固定模板配置','固定'),('豆包固定模板配置','豆包固定')]:
+  template=Path(data.get(field,''))
+  if template.is_file():
+   d=json.loads(template.read_text('utf-8'));src=template.parent/d['文件'];dst=folder/(stem+'提示词.txt');shutil.copy2(src,dst) if src.resolve()!=dst.resolve() else None;d['文件']=dst.name
+   meta=folder/('模板配置.json' if field=='固定模板配置' else '豆包模板配置.json')
+   meta.write_text(json.dumps(d,ensure_ascii=False,indent=2),encoding='utf-8');data[field]=str(meta.resolve())
  (folder/'方案.local.json').write_text(json.dumps(data,ensure_ascii=False,indent=2));return data
 
 def switch(home,name):
  home=Path(home);p=home/'自动工作.local.json';current=json.loads(p.read_text());target=json.loads((home/'产品方案'/name/'方案.local.json').read_text())
- for key in ['固定模板配置','产品合图']:
+ for key in ['固定模板配置','产品合图']+(['豆包固定模板配置'] if target.get('豆包固定模板配置') else []):
   if not Path(target.get(key,'')).is_file():raise ValueError('方案素材缺失：'+key)
  for field in FIELDS:current.pop(field,None)
  current.update(target);current['自动启动']=False;current['创作参考视频']='';current['当前产品方案']=name

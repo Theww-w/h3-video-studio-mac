@@ -62,7 +62,7 @@ def cloud_state(batch, key, sent=False):
 
 def dispatch(batch):
     """Immediate independent cancellation; does not wait for a busy generation worker."""
-    import fcntl
+    import file_lock as fcntl
     from creative_versions import key,read,update_queue
     batch=Path(batch);job=read(batch/'创作任务.json',{})
     with (batch/'取消发送.lock').open('a') as lock:

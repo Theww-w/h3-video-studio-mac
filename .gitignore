@@ -40,3 +40,11 @@ workflow.json
 *.zip
 *.zip.part
 迁移清单.json
+
+# Private product assets and automation state
+懒人批次/
+素材库/
+参考素材/
+提示词优化/
+提示词模板/
+.cache/

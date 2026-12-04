@@ -1,7 +1,7 @@
 """Versioned video+image creative workflow. Original references inform planning only."""
 import argparse
 import base64
-import fcntl
+import file_lock as fcntl
 import hashlib
 import html
 import io
@@ -31,7 +31,7 @@ def save(path,data):
 
 def key(service):
     value=os.environ.get(service.upper()+'_API_KEY','')
-    if not value:
+    if not value and sys.platform=='darwin':
         result=subprocess.run(['/usr/bin/security','find-generic-password','-s','H3Studio.'+service,'-a',os.environ.get('USER','user'),'-w'],capture_output=True,text=True)
         value=result.stdout.strip() if result.returncode==0 else ''
     if not value:raise ValueError('请先在生成设置配置 '+service+' 密钥。')
@@ -75,14 +75,18 @@ def duration_setting(config):
     return round(seconds*24)/24
 
 
-def create(home,reference,images,brief,parent=None,feedback='',unlock=False):
-    home=Path(home).resolve();root,config=project(home)
+def create(home,reference,images,brief,parent=None,feedback='',unlock=False,config_override=None):
+    home=Path(home).resolve()
+    if config_override is None:root,config=project(home)
+    else:
+        config=dict(config_override);root=Path(config.get('素材目录',str(home)));root.mkdir(parents=True,exist_ok=True)
     requested=duration_setting(config)
     provider=config.get('视频生成渠道','RunningHub')
     random_duration=bool(config.get('随机20到30秒')) and provider=='RunningHub'
     if random_duration:requested=20+secrets.randbelow(11)
     if provider=='豆包网页登录' and requested is None:requested=10
     if provider in ('豆包API','豆包网页登录'):
+        requested=15
         if requested is None:requested=10
         if not 4<=requested<=15 or requested!=int(requested):raise ValueError('Seedance 2.0单次支持4–15整数秒，请修改创作时长。')
         if provider=='豆包API':key('Doubao')
@@ -114,7 +118,7 @@ def create(home,reference,images,brief,parent=None,feedback='',unlock=False):
         folder=batch/'02_产品三视图';folder.mkdir();assets=[]
         for i,p in enumerate(images,1):
             target=folder/f'参考图_{i:02}{p.suffix.lower()}';shutil.copy2(p,target);assets.append(str(target))
-        template=Path(config['固定模板配置']);data=read(template);guide=(template.parent/data['文件']).read_text('utf-8')
+        template=Path(config.get('豆包固定模板配置') or config['固定模板配置']) if provider in ('豆包API','豆包网页登录') else Path(config['固定模板配置']);data=read(template);guide=(template.parent/data['文件']).read_text('utf-8')
         if hashlib.sha256(guide.encode()).hexdigest()!=data['SHA256']:raise ValueError('固定模板校验失败。')
         if selected:
             from reference_nine import identity
@@ -143,6 +147,9 @@ def create(home,reference,images,brief,parent=None,feedback='',unlock=False):
             try:validate_shots(read(pinned.get('策划',''),{}))
             except (ValueError,KeyError,TypeError):pinned={}
         if pinned and not Path(pinned.get('提示词','')).is_file():raise ValueError('固定优胜版原文缺失，请恢复固定文件或勾选重新设计。')
+        channel_template=home/'提示词模板'/('H3.txt' if provider=='RunningHub' else '豆包.txt')
+        if channel_template.is_file() and not config.get('产品专属双模板') and not (provider in ('豆包API','豆包网页登录') and config.get('豆包固定模板配置')):
+            brief=brief+'\n\n渠道提示词规范：\n'+channel_template.read_text('utf8')
         job={'节奏音乐版本':'light-upbeat-v1','口播表达方向':secrets.choice(['亲切厨房分享，短句有起伏','实用演示带货，先结果再讲功能','轻松好奇提问，功能转折后自然收尾','利落生活好物推荐，少形容词多可见结果']),'随机20到30秒':random_duration,'固定分镜指定文件':config.get('固定分镜指定文件'),'口播同步规范':'v1','H3结构约束版本':VERSION if h3_guard else None,'豆包账号模型':config.get('豆包账号模型','Seedance 2.0 Mini'),'视频生成渠道':provider,'豆包模型':config.get('豆包模型','doubao-seedance-2-0-260128'),'视频类型':config.get('视频类型','功能演示'),'编号':number,'root':str(root),'identity':'creative_'+batch.name,'产品':config.get('产品','产品'),'平台':'AI创作','参考视频':str(source) if source else None,'图片':assets,'创意要求':brief.strip(),'基线版本':baseline,'优化父版':str(parent) if parent else None,'优化反馈':feedback,'指定秒数':requested,'九图模式':bool(selected),'固定优胜版':pinned.get('批次'),'固定优胜提示词':pinned.get('提示词'),'固定优胜SHA256':pinned.get('SHA256'),'固定优胜策划':pinned.get('策划'),'固定优胜参考图':pinned.get('图片',[]),'host':cloud.get('host','www.runninghub.cn'),'workflowId':cloud.get('workflowId',''),'instanceType':cloud.get('instanceType','plus'),'outputNode':cloud.get('outputNode',''),'创建时间':time.time()}
         if provider in ('豆包API','豆包网页登录'):
             from doubao_skill import snapshot
@@ -154,7 +161,8 @@ def create(home,reference,images,brief,parent=None,feedback='',unlock=False):
         save(batch/'记录.json',{'产品':job['产品'],'平台':job['平台'],'来源及许可':'用户图片及选填视频，仅用于创意参考；对比对象是生成版本','原片':{**({str(source.relative_to(batch)):str(reference)} if source else {}),**{str(Path(p).relative_to(batch)):str(images[i]) for i,p in enumerate(assets)}},'生成方式':'一键创作','版本编号':number})
         index.append(str(batch));save(root/'创作版本索引.json',index)
         update_queue(root,job['identity'],批次=str(batch),源文件=f'V{number:03} · '+(reference.name if reference else '图片创作'),状态='等待创作',创建时间=job['创建时间'],DeepSeek状态='等待策划')
-        config['创作参考视频']=str(reference) if reference else '';config['创作参考图片']=[str(p) for p in images];config['创作要求']=brief;save(home/'自动工作.local.json',config)
+        if config_override is None:
+            config['创作参考视频']=str(reference) if reference else '';config['创作参考图片']=[str(p) for p in images];config['创作要求']=brief;save(home/'自动工作.local.json',config)
     return batch
 
 
@@ -225,9 +233,10 @@ def plan_version(batch):
     batch=Path(batch);job=read(batch/'创作任务.json');guide=(batch/'固定产品动作基线.txt').read_text('utf-8');folder=batch/'H3参考包';folder.mkdir(exist_ok=True)
     reference=folder/'视频参考宫格.png';duration=None;times=[]
     if job.get('参考视频'):duration,times=sample_sheet(job['参考视频'],reference)
-    content=[{'type':'text','text':json.dumps({'创意要求':job['创意要求'],'参考时长':duration,'参考帧时间':times,'固定产品动作基线':guide.split('summary:',1)[0]+'\nPhysical action rules:\n'+guide.split('Physical action rules:',1)[1].split('overall_soundscape:',1)[0],'优化反馈':job['优化反馈'],'要求':('参考视频仅提供节奏与动作证据；有固定策划时不改场景、时长或动作骨架。' if job.get('参考视频') else '仅有静物图片参考，没有对标视频。有固定策划时只写对应口播；无固定策划时建立简单可复用分镜，不得声称看过原视频。')},ensure_ascii=False)}]
+    content=[{'type':'text','text':json.dumps({'创意要求':job['创意要求'],'参考时长':duration,'参考帧时间':times,'固定产品动作基线':guide,'优化反馈':job['优化反馈'],'要求':('参考视频仅提供节奏与动作证据；有固定策划时不改场景、时长或动作骨架。' if job.get('参考视频') else '仅有静物图片参考，没有对标视频。有固定策划时只写对应口播；无固定策划时建立简单可复用分镜，不得声称看过原视频。')},ensure_ascii=False)}]
     for i,p in enumerate(job['图片'],1):content+=image_content(p,'静物/产品身份参考图 '+str(i))
     if job.get('九图模式'):content.append({'type':'text','text':'本次实际9图编号映射（只使用这些果蔬，不可使用未抽中的）：'+json.dumps(read(batch/'九图映射.json'),ensure_ascii=False)})
+    if not job.get('九图模式'):content.append({'type':'text','text':'本产品固定模板：'+guide})
     if job.get('九图模式'):content.append({'type':'text','text':'固定分镜模板（除本次映射替换食材和增加中文口播外，保持其时间、场景及动作安排）：'+guide})
     if job.get('参考视频'):content+=image_content(reference,'参考视频按时间顺序的12帧，只作策划参考；成片验收不与它比较。')
     previous=read(Path(job['基线版本'])/'创作策划.json',None) if job.get('基线版本') else None
@@ -246,7 +255,7 @@ def plan_version(batch):
         from seedance_2 import RULES
         from doubao_skill import planning_rules
         instruction+=planning_rules(batch)
-        instruction+=' 当前模型Seedance 2.0，只允许4–15整数秒；当前指定秒数优先。原基线30秒时间表不适用，仅保留产品身份与物理动作。不要强制展示六种果蔬，按时长选少量动作，完整开瓶可跨多个连续短镜，每镜1–2秒，不能保留旧模板单镜4秒以上的规则。'+RULES
+        instruction+=' 当前模型Seedance 2.0，只允许4–15整数秒；当前指定秒数优先。原基线30秒时间表不适用，仅保留产品身份与物理动作。若本次固定豆包模板指定六种果蔬，则按其15秒时间轴逐一展示；未指定时按时长选少量动作，完整开瓶可跨多个连续短镜，每镜1–2秒，不能保留旧模板单镜4秒以上的规则。'+RULES
     if job.get('H3结构约束版本'):
         from h3_product_rules import RULES
         instruction+=' 以下H3产品结构约束固定不变，分镜不得违背：'+RULES
@@ -325,17 +334,19 @@ def validate_multi_actions(plan):
 
 def render(guide,plan,has_video=True):
     from subtitle_policy import enforce
-    if 'subject_definitions:' not in guide or 'Physical action rules:' not in guide:raise ValueError('固定基线缺少产品定义或动作规则。')
+    if 'subject_definitions:' not in guide:
+        return guide+'\n\n本次实际策划：\n'+json.dumps(plan,ensure_ascii=False)
+
     identity=guide.split('summary:',1)[0]
     # Replace stale image-role definitions from older sheets, keep the actual Subject definitions literal.
     positions=[identity.find(x) for x in ['Picture 2 is a single','Picture 2 contains static','Pictures 3 onward'] if x in identity]
     if positions:identity=identity[:min(positions)]
-    physical=guide.split('Physical action rules:',1)[1].split('overall_soundscape:',1)[0].strip()
+    physical=guide.split('Physical action rules:',1)[1].split('overall_soundscape:',1)[0].strip() if 'Physical action rules:' in guide else guide
     role=('The last image is a video-derived chronological contact sheet for action rhythm.' if has_video else 'All images are static object references; no video or chronological action grid has been provided. Design the scene and motion from the script, without implying an observed source action.')
-    parts=[identity.strip(),'Reference image roles:\nPicture 1 is the product identity sheet. Subsequent images are static identity/context references. '+role+' These are references only. Never render a grid, labels, white catalog background or duplicate tools. Use only the ingredient explicitly named in each shot. Use only the product functions explicitly present in the fixed identity/action baseline.',f'summary:\nExactly {plan["duration"]} seconds, vertical 9:16 realistic kitchen demonstration. '+plan['background'],'detailed_description:']
+    parts=[identity.strip(),'Reference image roles:\nPicture 1 is the product identity sheet. Subsequent images are static identity/context references. '+role+' These are references only. Never render a grid, labels, white catalog background or duplicate tools. Use only the ingredient explicitly named in each shot. Use only the product functions explicitly present in the fixed identity/action baseline.',f'summary:\nExactly {plan["duration"]} seconds, vertical 9:16 realistic product demonstration. '+plan['background'],'detailed_description:']
     for i,shot in enumerate(plan['shots'],1):parts.append(f'[Shot {i}] {shot["start"]}–{shot["end"]} seconds. {shot["visual"]}\nVoiceover: <d>[Chinese] {shot["voiceover"]}</d>')
     if 'peeler' in identity.lower() and 'smile' in identity.lower():parts.append('Bottle-opener function supplied by the user: the smile-shaped mouth cutout is a crown-cap opener. Follow the fixed baseline: when opening is required, the lower smile-mouth opening engages beneath the crown-cap rim before levering. Never use the peeling blade or handle hanging hole.')
-    parts+=['Physical action rules:\n'+physical,'overall_soundscape:\nOne consistent adult Mandarin female voice suitable for a short-form kitchen product demonstration: warm, approachable, clear, relaxed but lively, with natural pitch variation, conversational phrasing and gentle emphasis on visible results. No robotic reading, announcer shouting, exaggerated sales chant or monotone enumeration. Read only tagged Chinese lines once, with short breath pauses and room for action sounds; never stretch syllables, repeat words or rush the ending. Match each line to its ingredient and finish it within the shot. Off-screen voice only. Keep voice foregrounded and stable across cuts. Soft realistic peeling sounds only at blade contact, one cap pop at actual release. No harsh metallic snips for the peeler. No invented speech or subtitles.','non_diegetic_music:\nA very quiet light, clean rhythmic instrumental bed without vocals, suitable for a warm kitchen demonstration. Music automatically ducks under speech, never masks consonants, and does not force a faster speaking rhythm. Preserve subtle room tone and synchronized scraping/cap sounds; avoid sudden loud hits or abrupt volume changes.']
+    parts+=['Physical action rules:\n'+physical,'overall_soundscape:\nOne consistent adult Mandarin female voice suitable for a short-form kitchen product demonstration: warm, approachable, clear, relaxed but lively, with natural pitch variation, conversational phrasing and gentle emphasis on visible results. No robotic reading, announcer shouting, exaggerated sales chant or monotone enumeration. Read only tagged Chinese lines once, with short breath pauses and room for action sounds; never stretch syllables, repeat words or rush the ending. Match each line to its ingredient and finish it within the shot. Off-screen voice only. Keep voice foregrounded and stable across cuts. Realistic physical sounds only at visible contacts, movements and releases of the current product. Do not introduce sounds from unrelated products. No invented speech or subtitles.','non_diegetic_music:\nA very quiet light, clean rhythmic instrumental bed without vocals, suitable for a warm kitchen demonstration. Music automatically ducks under speech, never masks consonants, and does not force a faster speaking rhythm. Preserve subtle room tone and synchronized scraping/cap sounds; avoid sudden loud hits or abrupt volume changes.']
     from h3_product_rules import applies,RULES
     if applies(guide) and 'H3固定削皮器结构约束' in guide:parts.append(RULES)
     from narration_sync import contract
@@ -358,7 +369,7 @@ def prepare_graph(batch,plan,prompt):
         if not job.get('固定优胜版'):
             guide=(batch/'固定产品动作基线.txt').read_text('utf-8')
             identity=guide.split('summary:',1)[0].split('<Subject 2>',1)[0]
-            physical=guide.split('Physical action rules:',1)[1].split('overall_soundscape:',1)[0]
+            physical=guide.split('Physical action rules:',1)[1].split('overall_soundscape:',1)[0] if 'Physical action rules:' in guide else guide
             from narration_sync import contract
             prompt=identity+'\nPhysical action rules:\n'+physical+'\n图片顺序仅作静态参考，不要求每张都入镜。\n'+json.dumps(plan,ensure_ascii=False)+contract(plan)
         (folder/'本视频专属提示词.txt').write_text(seed_prompt(prompt),encoding='utf-8')
