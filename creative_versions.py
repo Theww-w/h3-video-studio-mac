@@ -67,7 +67,8 @@ def video(batch):
 
 
 def duration_setting(config):
-    value=config.get('创作指定秒数')
+    from channel_settings import duration_value
+    value=duration_value(config)
     if value in (None,'','自动'):return None
     try:seconds=float(value)
     except (TypeError,ValueError):raise ValueError('视频时长请填写1–30秒，或选择AI自动。') from None
@@ -79,8 +80,10 @@ def create(home,reference,images,brief,parent=None,feedback='',unlock=False):
     home=Path(home).resolve();root,config=project(home)
     requested=duration_setting(config)
     provider=config.get('视频生成渠道','RunningHub')
-    random_duration=bool(config.get('随机20到30秒')) and provider=='RunningHub'
-    if random_duration:requested=20+secrets.randbelow(11)
+    random_duration=bool(config.get('H3随机时长',config.get('随机20到30秒'))) and provider=='RunningHub'
+    model_duration=provider=='RunningHub' and config.get('H3时长策略')=='DeepSeek随机20–30秒'
+    if model_duration:requested=None
+    elif random_duration:requested=20+secrets.randbelow(11)
     if provider=='豆包网页登录' and requested is None:requested=10
     if provider in ('豆包API','豆包网页登录'):
         if requested is None:requested=10
@@ -91,10 +94,15 @@ def create(home,reference,images,brief,parent=None,feedback='',unlock=False):
     reference=Path(reference).resolve() if reference else None
     if reference and (not reference.is_file() or reference.suffix.lower() not in ('.mp4','.mov','.mkv','.webm','.m4v')):
         raise ValueError('选填的对标视频无效，请更换或清空；只有图片也可以创作。')
+    doubao_fixed=read(config.get('豆包固定方案',''),{}) if provider in ('豆包API','豆包网页登录') and not config.get('AI自由策划') else {}
+    if doubao_fixed:images=[x['文件'] for x in doubao_fixed['参考图']]
     selected=None
     if config.get('九图模式') and provider=='RunningHub':
         from reference_nine import select
         selected=select(config);images=[x['文件'] for x in selected]
+    if not selected and config.get('随机产品颜色') and images:
+        from reference_nine import choose_product
+        images=list(images);images[0]=choose_product(config)['文件']
     images=[Path(p).resolve() for p in images]
     if not 1<=len(images)<=9 or any(not p.is_file() for p in images):raise ValueError('请选择1–9张产品/食材参考图，第一张必须是产品身份图。')
     with (root/'创作版本.lock').open('a') as lock:
@@ -120,6 +128,9 @@ def create(home,reference,images,brief,parent=None,feedback='',unlock=False):
             from reference_nine import identity
             guide=identity(guide,selected)+'\n\nsummary:'+guide.split('summary:',1)[1]
             save(batch/'九图映射.json',selected)
+        if config.get('随机产品颜色'):
+            guide=re.sub(r'blue-green|blue-handled|blue handle|blue grip', 'reference-colored',guide,flags=re.I)
+            guide+='\nProduct handle color comes only from actual Picture 1; keep it unchanged throughout.\n'
         from h3_product_rules import applies,RULES,VERSION
         h3_guard=provider=='RunningHub' and applies(guide)
         if h3_guard:guide+='\n'+RULES
@@ -143,7 +154,23 @@ def create(home,reference,images,brief,parent=None,feedback='',unlock=False):
             try:validate_shots(read(pinned.get('策划',''),{}))
             except (ValueError,KeyError,TypeError):pinned={}
         if pinned and not Path(pinned.get('提示词','')).is_file():raise ValueError('固定优胜版原文缺失，请恢复固定文件或勾选重新设计。')
-        job={'节奏音乐版本':'light-upbeat-v1','口播表达方向':secrets.choice(['亲切厨房分享，短句有起伏','实用演示带货，先结果再讲功能','轻松好奇提问，功能转折后自然收尾','利落生活好物推荐，少形容词多可见结果']),'随机20到30秒':random_duration,'固定分镜指定文件':config.get('固定分镜指定文件'),'口播同步规范':'v1','H3结构约束版本':VERSION if h3_guard else None,'豆包账号模型':config.get('豆包账号模型','Seedance 2.0 Mini'),'视频生成渠道':provider,'豆包模型':config.get('豆包模型','doubao-seedance-2-0-260128'),'视频类型':config.get('视频类型','功能演示'),'编号':number,'root':str(root),'identity':'creative_'+batch.name,'产品':config.get('产品','产品'),'平台':'AI创作','参考视频':str(source) if source else None,'图片':assets,'创意要求':brief.strip(),'基线版本':baseline,'优化父版':str(parent) if parent else None,'优化反馈':feedback,'指定秒数':requested,'九图模式':bool(selected),'固定优胜版':pinned.get('批次'),'固定优胜提示词':pinned.get('提示词'),'固定优胜SHA256':pinned.get('SHA256'),'固定优胜策划':pinned.get('策划'),'固定优胜参考图':pinned.get('图片',[]),'host':cloud.get('host','www.runninghub.cn'),'workflowId':cloud.get('workflowId',''),'instanceType':cloud.get('instanceType','plus'),'outputNode':cloud.get('outputNode',''),'创建时间':time.time()}
+        job={'节奏音乐版本':__import__('video_style').VERSION,'口播表达方向':secrets.choice(['亲切厨房分享，短句有起伏','实用演示带货，先结果再讲功能','轻松好奇提问，功能转折后自然收尾','利落生活好物推荐，少形容词多可见结果']),'随机20到30秒':random_duration,'固定分镜指定文件':config.get('固定分镜指定文件'),'口播同步规范':'v1','H3结构约束版本':VERSION if h3_guard else None,'豆包账号模型':config.get('豆包账号模型','Seedance 2.0 Mini'),'视频生成渠道':provider,'豆包模型':config.get('豆包模型','doubao-seedance-2-0-260128'),'视频类型':config.get('视频类型','功能演示'),'编号':number,'root':str(root),'identity':'creative_'+batch.name,'产品':config.get('产品','产品'),'平台':'AI创作','参考视频':str(source) if source else None,'图片':assets,'创意要求':brief.strip(),'基线版本':baseline,'优化父版':str(parent) if parent else None,'优化反馈':feedback,'指定秒数':requested,'九图模式':bool(selected),'固定优胜版':pinned.get('批次'),'固定优胜提示词':pinned.get('提示词'),'固定优胜SHA256':pinned.get('SHA256'),'固定优胜策划':pinned.get('策划'),'固定优胜参考图':pinned.get('图片',[]),'host':cloud.get('host','www.runninghub.cn'),'workflowId':cloud.get('workflowId',''),'instanceType':cloud.get('instanceType','plus'),'outputNode':cloud.get('outputNode',''),'创建时间':time.time()}
+        job['AI自由策划']=bool(config.get('AI自由策划'))
+        job['DeepSeek安排时长']=model_duration
+        if config.get('固定提示词直出') and provider=='RunningHub':
+            fixed=read(config['固定分镜指定文件'])['策划']
+            if requested is not None and abs(fixed['duration']-requested)>.05:raise ValueError('全文固定版为25秒，请选择25秒；修改时长需先解除全文固定。')
+            save(batch/'全文固定策划.json',fixed)
+            shutil.copy2(config['全文固定提示词文件'],batch/'全文固定提示词.txt')
+            job['固定提示词直出']=True
+            job['全文固定SHA256']=hashlib.sha256((batch/'全文固定提示词.txt').read_bytes()).hexdigest()
+        if doubao_fixed:
+            fixed=doubao_fixed['策划']
+            if abs(fixed['duration']-requested)>.05:raise ValueError('豆包固定分镜与指定时长不一致，需调整对应模板或使用AI策划。')
+            save(batch/'全文固定策划.json',fixed)
+            shutil.copy2(doubao_fixed['提示词'],batch/'全文固定提示词.txt')
+            job['固定提示词直出']=True
+            job['全文固定SHA256']=hashlib.sha256((batch/'全文固定提示词.txt').read_bytes()).hexdigest()
         if provider in ('豆包API','豆包网页登录'):
             from doubao_skill import snapshot
             job['豆包策划Skill']=snapshot(home,batch)
@@ -210,7 +237,7 @@ def validate_plan(plan,previous=None,requested=None):
         for name in ['visual','voiceover']:
             if not isinstance(shot.get(name),str):raise ValueError('镜头内容格式异常。')
         voice=shot['voiceover'];characters=len(re.findall(r'[\u4e00-\u9fff]',voice))
-        if characters>5*(b-a):raise ValueError('镜头口播过长，请调整节奏。')
+        if characters>5*(b-a)+1e-6:raise ValueError(f'第{len(spoken)}累计字位置的镜头{a}–{b}秒：台词{characters}字超过{int(5*(b-a)+1e-6)}字，请只缩短此镜台词，正常短句优先。')
         spoken+=voice;cursor=b
     if abs(cursor-duration)>.05:raise ValueError('镜头未覆盖完整时长。')
     if re.search(r'绝对|百分百|永久|不伤手|全网最低|最锋利|保证不|包治',spoken):raise ValueError('口播含未经确认的绝对化承诺。')
@@ -223,6 +250,15 @@ def validate_plan(plan,previous=None,requested=None):
 
 def plan_version(batch):
     batch=Path(batch);job=read(batch/'创作任务.json');guide=(batch/'固定产品动作基线.txt').read_text('utf-8');folder=batch/'H3参考包';folder.mkdir(exist_ok=True)
+    if job.get('固定提示词直出'):
+        plan=read(batch/'全文固定策划.json')
+        validate_plan(plan,None,job.get('指定秒数'))
+        from narration_sync import validate,bindings
+        validate(plan)
+        save(batch/'创作策划.json',plan)
+        save(batch/'食材与口播绑定表.json',bindings(plan))
+        save(batch/'策划来源.json',{'方式':'全文固定，未调用DeepSeek','时间':time.time()})
+        return plan
     reference=folder/'视频参考宫格.png';duration=None;times=[]
     if job.get('参考视频'):duration,times=sample_sheet(job['参考视频'],reference)
     content=[{'type':'text','text':json.dumps({'创意要求':job['创意要求'],'参考时长':duration,'参考帧时间':times,'固定产品动作基线':guide.split('summary:',1)[0]+'\nPhysical action rules:\n'+guide.split('Physical action rules:',1)[1].split('overall_soundscape:',1)[0],'优化反馈':job['优化反馈'],'要求':('参考视频仅提供节奏与动作证据；有固定策划时不改场景、时长或动作骨架。' if job.get('参考视频') else '仅有静物图片参考，没有对标视频。有固定策划时只写对应口播；无固定策划时建立简单可复用分镜，不得声称看过原视频。')},ensure_ascii=False)}]
@@ -239,42 +275,58 @@ def plan_version(batch):
     from deepseek_creative_rules import BASE,bounds as narration_bounds
     instruction=BASE+' 当前视频类型：'+job.get('视频类型','功能演示')+'。'
     if job.get('九图模式'):
-        instruction+=' 九图模式：按当前图片映射使用6种果蔬，Picture8酒瓶、Picture9原Logo；不加入未抽中的果蔬。首次分镜以本次指定时长为准：开头约3秒产品展示，完整开瓶保留约5秒，结尾约3秒，其余时长分给六种果蔬。不得强制30秒。已有本次固定策划则逐字沿用其时间轴和画面，不重新设计。旧模板No speech被全程中文口播覆盖。'
+        instruction+=' 九图模式：按当前图片映射使用6种果蔬，Picture8酒瓶、Picture9原Logo；不加入未抽中的果蔬。首次分镜以本次指定时长为准：开头至少2秒产品展示，完整开瓶至少4秒，结尾至少2秒，其余时长分给六种果蔬且每种至少2秒。不得强制30秒。已有本次固定策划则逐字沿用其时间轴和画面，不重新设计。旧模板No speech被全程中文口播覆盖。'
     if job.get('指定秒数') is not None:
         instruction+=f' 用户已指定本版总时长为{job["指定秒数"]}秒，必须精确遵守；可与上一版相同，不得为求差异修改总时长。按此时长优化镜头及口播，不强塞长句。'
     if job.get('视频生成渠道') in ('豆包API','豆包网页登录'):
         from seedance_2 import RULES
         from doubao_skill import planning_rules
         instruction+=planning_rules(batch)
-        instruction+=' 当前模型Seedance 2.0，只允许4–15整数秒；当前指定秒数优先。原基线30秒时间表不适用，仅保留产品身份与物理动作。不要强制展示六种果蔬，按时长选少量动作，完整开瓶可跨多个连续短镜，每镜1–2秒，不能保留旧模板单镜4秒以上的规则。'+RULES
+        instruction+=' 当前模型Seedance 2.0，只允许4–15整数秒；当前指定秒数优先。14秒时恰好7镜，每镜2秒。原基线30秒时间表不适用，仅保留产品身份与物理动作。不要强制展示六种果蔬，按时长选少量动作，完整开瓶可跨多个连续短镜，每镜至少2秒，不能保留旧模板单镜4秒以上的规则。'+RULES
     if job.get('H3结构约束版本'):
         from h3_product_rules import RULES
         instruction+=' 以下H3产品结构约束固定不变，分镜不得违背：'+RULES
     from narration_sync import RULES as sync_rules
     from video_style import PLANNING
     instruction+=' '+PLANNING
+    from h3_product_rules import applies as is_peeler
+    if job.get('视频生成渠道','RunningHub')=='RunningHub' and is_peeler(guide):
+        from reference_learning import PLANNING as learned_planning
+        instruction+=' '+learned_planning
     instruction+=' '+sync_rules
+    from event_sync import PLANNING as event_rules
+    instruction+=' '+event_rules
     instruction+=' 本版口播表达方向：'+job.get('口播表达方向','自然厨房分享')+'。开头、开瓶和结尾都必须重新写，不复用示例台词；后段只讲此刻可见的功能和产品优点，不继续报已离开画面的食材。'
     if previous:
         tail=[{'start':x.get('start'),'台词':x.get('voiceover','')} for x in previous.get('shots',[])[-2:]]
         content.append({'type':'text','text':'上一版后段口播，仅用于避免整句照抄，不是本次台词：'+json.dumps(tail,ensure_ascii=False)})
     from fixed_creative_plan import target,RULES as fixed_rules
-    fixed_target=target(batch,job)
-    instruction+=' '+fixed_rules
+    fixed_target=None if job.get('AI自由策划') else target(batch,job)
+    if not job.get('AI自由策划'):instruction+=' '+fixed_rules
+    if job.get('AI自由策划'):
+        instruction+=' 本次取消旧固定分镜与台词要求：只保留当前产品身份、正确结构、图片编号和用户明确要求。重新写本次背景、分镜与口播，不需要逐字返回旧模板。动作简单、接触可见、正常速度，保持快节奏，正确镜头不无故大幅改动。'
+    if job.get('DeepSeek安排时长'):
+        instruction+=' 本次总时长由你在20到30整数秒内随机选择，按该时长安排连续分镜和短口播，不沿用旧25秒或30秒模板。明确返回duration；不要返回范围。'
     if fixed_target:content.append({'type':'text','text':'本次固定策划，食材已轮换，只填口播，不更改其他镜头字段：'+json.dumps(fixed_target,ensure_ascii=False)})
     if fixed_target:content.append({'type':'text','text':'当前每镜口播字数范围：'+json.dumps(narration_bounds(fixed_target),ensure_ascii=False)})
     from voiceover_patch import INSTRUCTION as patch_instruction,merge as merge_voiceovers,warnings as voice_warnings
     if fixed_target:instruction+=' '+patch_instruction
+    from planning_contract import rules as contract_rules,validate as validate_contract
+    instruction+='\n'+contract_rules(job.get('视频生成渠道','RunningHub'),job.get('九图模式',False))
     save(batch/'DeepSeek策划输入快照.json',{'system':instruction,'文字输入':[x for x in content if x.get('type')=='text'],'图片数量':sum(x.get('type')=='image_url' for x in content)})
     draft=ask(content,instruction,batch/'费用')
     save(batch/'创作策划_模型原始返回.json',draft)
     def checked(value):
         value=merge_voiceovers(value,fixed_target)
+        validate_contract(value,job.get('视频生成渠道','RunningHub'))
         validate_plan(value,None,job.get('指定秒数'))
+        if job.get('DeepSeek安排时长') and (not 20<=value['duration']<=30 or value['duration']!=int(value['duration'])):raise ValueError('H3需由DeepSeek选择20–30整数秒。')
         from fixed_creative_plan import check
         check(value,fixed_target)
         from narration_sync import validate as validate_sync
         validate_sync(value)
+        from event_sync import validate as validate_events
+        validate_events(value)
         if previous and not job.get('优化反馈'):
             for current,old in zip(value['shots'][-2:],previous.get('shots',[])[-2:]):
                 normalized=lambda text:re.sub(r'[^\u4e00-\u9fffA-Za-z0-9]','',text)
@@ -294,7 +346,7 @@ def plan_version(batch):
         save(batch/'创作策划_校验失败.json',{'错误':str(error),'时间':time.time()})
         # A single bounded repair. Preserve identity/action constraints and save evidence.
         bounds=narration_bounds(fixed_target or draft)
-        repair_content=content+[{'type':'text','text':'各镜口播建议字数范围，标点不计（略超只提醒，不必反复凑字）：'+json.dumps(bounds,ensure_ascii=False)+'。上一份策划未通过校验：'+str(error)+'。仅修正不合格字段，按镜头顺序使用数值start/end，从0秒连续到duration，不允许重叠、空档或少于0.5秒的镜头。保持正常语速、食材口播对应和完整开瓶；豆包每镜1–2秒，开瓶可跨多个连续镜头。上一份JSON：'+json.dumps(draft,ensure_ascii=False)}]
+        repair_content=content+[{'type':'text','text':'必须逐镜检查全部台词，不只改首条报错。硬上限为floor(每镜秒数×5)，不计标点。建议字数范围：'+json.dumps(bounds,ensure_ascii=False)+'。上一份策划未通过校验：'+str(error)+'。仅修正不合格字段，按镜头顺序使用数值start/end，从0秒连续到duration，不允许重叠、空档或少于0.5秒的镜头。保持正常语速、食材口播对应和完整开瓶；豆包每镜至少2秒，开瓶可跨多个连续镜头。上一份JSON：'+json.dumps(draft,ensure_ascii=False)}]
         fixed=ask(repair_content,instruction+' 这是一次纠错，不扩展创意。'+(patch_instruction if fixed_target else '返回修正后的完整策划JSON。'),batch/'费用')
         save(batch/'创作策划_纠错返回.json',fixed)
         plan=checked(fixed)
@@ -302,7 +354,7 @@ def plan_version(batch):
     save(batch/'食材与口播绑定表.json',bindings(plan))
     save(batch/'口播字数提醒.json',voice_warnings(plan))
     from fixed_creative_plan import persist
-    persist(job,plan)
+    if not job.get('AI自由策划'):persist(job,plan)
     save(batch/'创作策划.json',plan);return plan
 
 
@@ -331,18 +383,35 @@ def render(guide,plan,has_video=True):
     positions=[identity.find(x) for x in ['Picture 2 is a single','Picture 2 contains static','Pictures 3 onward'] if x in identity]
     if positions:identity=identity[:min(positions)]
     physical=guide.split('Physical action rules:',1)[1].split('overall_soundscape:',1)[0].strip()
+    # Guard appended to the baseline is rendered once below, never inside legacy physical prose.
+    physical=physical.split('H3固定削皮器结构约束',1)[0].strip()
+    from h3_product_rules import applies,RULES
+    if applies(guide):physical=RULES
     role=('The last image is a video-derived chronological contact sheet for action rhythm.' if has_video else 'All images are static object references; no video or chronological action grid has been provided. Design the scene and motion from the script, without implying an observed source action.')
     parts=[identity.strip(),'Reference image roles:\nPicture 1 is the product identity sheet. Subsequent images are static identity/context references. '+role+' These are references only. Never render a grid, labels, white catalog background or duplicate tools. Use only the ingredient explicitly named in each shot. Use only the product functions explicitly present in the fixed identity/action baseline.',f'summary:\nExactly {plan["duration"]} seconds, vertical 9:16 realistic kitchen demonstration. '+plan['background'],'detailed_description:']
-    for i,shot in enumerate(plan['shots'],1):parts.append(f'[Shot {i}] {shot["start"]}–{shot["end"]} seconds. {shot["visual"]}\nVoiceover: <d>[Chinese] {shot["voiceover"]}</d>')
+    for i,shot in enumerate(plan['shots'],1):
+        visual=shot['visual']
+        # Contact instruction is global, not repeated in every slot.
+        from ingredient_slots import CONTACT
+        visual=visual.replace(CONTACT,'')
+        parts.append(f'[Shot {i}] {shot["start"]}–{shot["end"]} seconds. {visual}\nVoiceover: <d>[Chinese] {shot["voiceover"]}</d>')
+    if any(s.get('参考图编号') for s in plan['shots']):
+        from ingredient_slots import CONTACT
+        parts.append('Peeling contact rule for every ingredient shot:\n'+CONTACT)
     if 'peeler' in identity.lower() and 'smile' in identity.lower():parts.append('Bottle-opener function supplied by the user: the smile-shaped mouth cutout is a crown-cap opener. Follow the fixed baseline: when opening is required, the lower smile-mouth opening engages beneath the crown-cap rim before levering. Never use the peeling blade or handle hanging hole.')
     parts+=['Physical action rules:\n'+physical,'overall_soundscape:\nOne consistent adult Mandarin female voice suitable for a short-form kitchen product demonstration: warm, approachable, clear, relaxed but lively, with natural pitch variation, conversational phrasing and gentle emphasis on visible results. No robotic reading, announcer shouting, exaggerated sales chant or monotone enumeration. Read only tagged Chinese lines once, with short breath pauses and room for action sounds; never stretch syllables, repeat words or rush the ending. Match each line to its ingredient and finish it within the shot. Off-screen voice only. Keep voice foregrounded and stable across cuts. Soft realistic peeling sounds only at blade contact, one cap pop at actual release. No harsh metallic snips for the peeler. No invented speech or subtitles.','non_diegetic_music:\nA very quiet light, clean rhythmic instrumental bed without vocals, suitable for a warm kitchen demonstration. Music automatically ducks under speech, never masks consonants, and does not force a faster speaking rhythm. Preserve subtle room tone and synchronized scraping/cap sounds; avoid sudden loud hits or abrupt volume changes.']
     from h3_product_rules import applies,RULES
-    if applies(guide) and 'H3固定削皮器结构约束' in guide:parts.append(RULES)
+    # Peeler rules already replace legacy physical prose above.
     from narration_sync import contract
     parts.append(contract(plan))
+    from event_sync import RENDER as event_order
+    parts.append(event_order+' Opening narration must concern the visible product or peeling only; bottle-opening narration belongs ONLY to the later bottle shot. Do not move the later cap-opening dialogue to the beginning.')
     from video_style import MUSIC,PACE
     parts=[x for x in parts if not x.startswith('non_diegetic_music:')]
     parts.extend(['Pacing direction:\n'+PACE,'non_diegetic_music:\n'+MUSIC])
+    if applies(guide):
+        from reference_learning import VISUAL
+        parts.append(VISUAL)
     rendered=enforce('\n\n'.join(parts))
     if '<Picture 9>' in identity:
         rendered+='\nClosing logo exception: reproduce only the original Picture 9 logo as a small static brand mark in the closing frame; preserve glyphs and colors. No other captions, titles or spoken subtitles.\n'
@@ -355,13 +424,13 @@ def prepare_graph(batch,plan,prompt):
         from seedance_2 import prompt as seed_prompt,RULES
         folder=batch/'H3参考包';folder.mkdir(exist_ok=True)
         job=read(batch/'创作任务.json')
-        if not job.get('固定优胜版'):
+        if not job.get('固定优胜版') and not job.get('固定提示词直出'):
             guide=(batch/'固定产品动作基线.txt').read_text('utf-8')
             identity=guide.split('summary:',1)[0].split('<Subject 2>',1)[0]
             physical=guide.split('Physical action rules:',1)[1].split('overall_soundscape:',1)[0]
             from narration_sync import contract
             prompt=identity+'\nPhysical action rules:\n'+physical+'\n图片顺序仅作静态参考，不要求每张都入镜。\n'+json.dumps(plan,ensure_ascii=False)+contract(plan)
-        (folder/'本视频专属提示词.txt').write_text(seed_prompt(prompt),encoding='utf-8')
+        (folder/'本视频专属提示词.txt').write_text(prompt if job.get('固定提示词直出') else seed_prompt(prompt),encoding='utf-8')
         (batch/'Seedance2固定规范.txt').write_text(RULES,encoding='utf-8')
         save(batch/'runninghub.local.json',{'provider':'Doubao'})
         return
@@ -402,7 +471,7 @@ def inspect_current(batch):
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise ValueError('AI正在检查这条成片，请等待完成。')
         latest=read(batch/'AI单片检查最新.json',{})
-        if latest and Path(latest['报告']).is_file():return Path(latest['报告'])
+        if latest and latest.get('检查规范版本')=='audio-visual-v2' and Path(latest['报告']).is_file():return Path(latest['报告'])
         clip=video(batch)
         if not clip:raise ValueError('请先等成片下载完成。')
         folder=batch/'AI单片检查'/str(time.time_ns());folder.mkdir(parents=True)
@@ -417,13 +486,13 @@ def inspect_current(batch):
         for image in images[:1]:content+=image_content(image,'产品身份依据，只核对产品外观')
         from narration_sync import evidence
         sync=evidence(batch,clip,read(batch/'创作策划.json',{}))
-        content.append({'type':'text','text':'本条实际音频的本机识别证据：'+json.dumps(sync,ensure_ascii=False)})
-        if sync.get('状态')=='本机识别完成':
+        content.append({'type':'text','text':'本条实际音频识别证据（来源见记录）：'+json.dumps(sync,ensure_ascii=False)})
+        if sync.get('实际口播时间点'):
             import studio as station
             from narration_sync import FOODS
             samples=[]
             for row in sync.get('实际口播时间点',[]):
-                if any(name in row['text'] for name in FOODS):
+                if row.get('食材') or any(name in row['text'] for name in FOODS):
                     at=min(max(0,float(row['second'])+float(row['duration'])/2),max(0,duration-.05))
                     if all(abs(at-old)>.4 for old in samples):
                         target=folder/f'食材口播同期_{len(samples)+1}.png';station.frame(clip,at,target)
@@ -431,7 +500,7 @@ def inspect_current(batch):
                     if len(samples)>=6:break
         from prompt_review import submitted_prompt
         content.append({'type':'text','text':'实际提交提示词，仅代表创作意图，不能作为实际画面证据：'+submitted_prompt(batch)})
-        report=ask(content,'只检查当前AI生成成片，不和任何原视频或上一版比较。根据带时间点的采样画面检查产品变形、手指异常、工具接触与动作因果、食材凭空分离、重复动作、穿模、场景不连续、画面字幕。若参考产品为笑脸削皮器，重点核对开瓶镜头是否保留完整原刀头、顶端削皮刃、两个眼孔和原尺寸封闭笑脸孔；不得扩大笑脸、删去刀头或变成C形缺口。检查原开瓶结构是否先卡住盖沿再撬起、盖子是否提前悬空或穿过实心金属；看不到接触点则说明无法确认，不臆测。Logo为次要问题。只报告有证据的问题，不编造。根据实际问题给局部提示词优化建议，保留正确产品结构和正常动作，不建议无关的大幅改写。输入包含采样画面与本机口播识别结果（如成功）。识别成功时，逐项按实际台词时间核对同一时间采样画面的食材与动作，报告说苹果却削冬瓜、台词跨食材切换、漏读等有证据的错配；ASR错字或采样间隙只能列疑点。识别未完成时必须在limitations注明无法验证音画同步，不能当作通过。你没有直接听音频，不评判音色和音质；不能声称逐帧检查通过或保证没有穿帮。返回JSON：summary字符串，issues数组（每项start/end秒、problem、evidence、suggestion、confidence为high/medium/low），prompt_suggestions字符串数组，limitations字符串数组。',batch/'费用')
+        report=ask(content,'只检查当前AI生成成片，不和任何原视频或上一版比较。根据带时间点的采样画面检查产品变形、手指异常、工具接触与动作因果、食材凭空分离、重复动作、穿模、场景不连续、画面字幕。若参考产品为笑脸削皮器，重点核对开瓶镜头是否保留完整原刀头、顶端削皮刃、两个眼孔和原尺寸封闭笑脸孔；不得扩大笑脸、删去刀头或变成C形缺口。检查原开瓶结构是否先卡住盖沿再撬起、盖子是否提前悬空或穿过实心金属；看不到接触点则说明无法确认，不臆测。Logo为次要问题。只报告有证据的问题，不编造。根据实际问题给局部提示词优化建议，保留正确产品结构和正常动作，不建议无关的大幅改写。输入包含采样画面与带来源的口播识别结果（如成功）。识别成功时，逐项按实际台词时间核对同一时间采样画面的食材与动作，报告说苹果却削冬瓜、台词跨食材切换等有证据的错配；ASR未识别到某时段不代表该时段静音、没有解说或漏读，绝对不能仅凭ASR缺失报告漏读；ASR错字或采样间隙只能列疑点。识别未完成时必须在limitations注明无法验证音画同步，不能当作通过。你没有直接听音频，不评判音色和音质；不能声称逐帧检查通过或保证没有穿帮。返回JSON：summary字符串，issues数组（每项start/end秒、problem、evidence、suggestion、confidence为high/medium/low），prompt_suggestions字符串数组，limitations字符串数组。',batch/'费用')
         if not isinstance(report.get('summary'),str) or not isinstance(report.get('issues'),list):raise ValueError('AI检查返回格式异常。')
         for row in report['issues']:
             a,b=row.get('start'),row.get('end')
@@ -443,8 +512,8 @@ def inspect_current(batch):
         save(folder/'报告.json',report)
         rows=''.join(f'<article><h3>{x["start"]}–{x["end"]}秒 · {html.escape(x["problem"])}</h3><p>证据：{html.escape(x["evidence"])}</p><p>优化：{html.escape(x["suggestion"])}</p></article>' for x in report['issues'])
         suggestions='<br>'.join(html.escape(x) for x in report['prompt_suggestions'])
-        target=folder/'报告.html';target.write_text('<meta charset="utf-8"><title>AI检查成片与提示词建议</title><style>body{background:#0c1913;color:#eef8ef;font:17px/1.8 system-ui;max-width:960px;margin:30px auto;padding:20px}article{background:#183f2c;padding:18px;margin:14px 0}</style><h1>AI检查当前成片</h1><p>'+html.escape(report['summary'])+'</p>'+rows+'<h2>提示词优化建议</h2><p>'+suggestions+'</p><p>采样画面检查，未分析声音；仍需完整观看。</p>',encoding='utf-8')
-        save(batch/'AI单片检查最新.json',{'报告':str(target),'数据':str(folder/'报告.json')});return target
+        target=folder/'报告.html';target.write_text('<meta charset="utf-8"><title>AI检查成片与提示词建议</title><style>body{background:#0c1913;color:#eef8ef;font:17px/1.8 system-ui;max-width:960px;margin:30px auto;padding:20px}article{background:#183f2c;padding:18px;margin:14px 0}</style><h1>AI检查当前成片</h1><p>'+html.escape(report['summary'])+'</p>'+rows+'<h2>提示词优化建议</h2><p>'+suggestions+'</p><p>采样画面与语音转写时间核对；未直接听辨音色，识别可能错漏，仍需完整观看。</p>',encoding='utf-8')
+        save(batch/'AI单片检查最新.json',{'报告':str(target),'数据':str(folder/'报告.json'),'检查规范版本':'audio-visual-v2'});return target
 
 
 def comparison(batch,baseline=None):
@@ -547,7 +616,7 @@ def run(batch):
                     if status in ['已取消','云端失败','云端已完成，后续已取消','云端任务不存在，后续已取消']:return
                     time.sleep(2)
             if check_cancel():return
-            state('DeepSeek策划',开始时间=read(root/'创作队列.json',{}).get(identity,{}).get('开始时间',time.time()))
+            state('读取固定提示词' if job.get('固定提示词直出') else 'DeepSeek策划',开始时间=read(root/'创作队列.json',{}).get(identity,{}).get('开始时间',time.time()))
             plan=read(batch/'创作策划.json')
             if not plan:
                 pinned=job.get('固定优胜版')
@@ -561,13 +630,14 @@ def run(batch):
                     save(batch/'创作策划.json',plan)
                     sample_sheet(job['参考视频'],batch/'H3参考包/视频参考宫格.png') if job.get('参考视频') and (batch/'H3参考包').exists() else None
                 else:
-                    if (batch/'策划请求已发起.json').exists():raise ValueError('上次策划请求结果待核对，请创建新版本，不自动重复收费。')
-                    save(batch/'策划请求已发起.json',{'时间':time.time()});plan=plan_version(batch);prompt=render((batch/'固定产品动作基线.txt').read_text('utf-8'),plan,bool(job.get('参考视频')))
+                    if not job.get('固定提示词直出') and (batch/'策划请求已发起.json').exists():raise ValueError('上次策划请求结果待核对，请创建新版本，不自动重复收费。')
+                    if not job.get('固定提示词直出'):save(batch/'策划请求已发起.json',{'时间':time.time()})
+                    plan=plan_version(batch);prompt=frozen_prompt(batch,job,plan)
                 if check_cancel():return
                 (batch/'H3参考包').mkdir(exist_ok=True)
                 if job.get('参考视频') and not (batch/'H3参考包/视频参考宫格.png').exists():sample_sheet(job['参考视频'],batch/'H3参考包/视频参考宫格.png')
                 prepare_graph(batch,plan,prompt)
-            elif not (batch/'runninghub.local.json').exists():prepare_graph(batch,plan,render((batch/'固定产品动作基线.txt').read_text('utf-8'),plan,bool(job.get('参考视频'))))
+            elif not (batch/'runninghub.local.json').exists():prepare_graph(batch,plan,frozen_prompt(batch,job,plan))
             if check_cancel():return
             if job.get('视频生成渠道')=='豆包网页登录':
                 from doubao_skill import export_account_package
@@ -625,7 +695,10 @@ def run(batch):
                 if not (batch/'AI单片检查最新.json').exists():
                     if (batch/'AI单片检查请求已发起.json').exists():raise ValueError('上次检查结果待核对，未自动重复调用。')
                     save(batch/'AI单片检查请求已发起.json',{'时间':time.time()});inspect_current(batch)
-                state('已下载',DeepSeek状态='AI检查完成，待优化或固定')
+                latest=read(batch/'AI单片检查最新.json',{})
+                report=read(latest.get('数据',''),{}) if latest.get('数据') else {}
+                issues=[x for x in report.get('issues',[]) if x.get('confidence') in ('high','medium')]
+                state('已下载',DeepSeek状态='AI发现问题，待修正' if issues else 'AI检查完成，仍需观看确认',AI问题数=len(issues))
             except Exception as error:state('已下载',DeepSeek状态='AI检查未完成',DeepSeek错误=str(error)[:500])
         except Exception as error:
             status='提交待核对' if (batch/'RunningHub任务.json').exists() else '处理失败'
@@ -672,6 +745,16 @@ def delete_version(home,batch):
         state.pop(job['identity'],None);save(path,state)
     # Historical indices may keep unavailable versions; baseline lookup skips missing videos.
 
+
+
+
+def frozen_prompt(batch,job,plan):
+    batch=Path(batch)
+    if job.get('固定提示词直出'):
+        text=(batch/'全文固定提示词.txt').read_text('utf-8')
+        if hashlib.sha256(text.encode()).hexdigest()!=job['全文固定SHA256']:raise ValueError('全文固定提示词校验失败，未提交。')
+        return text
+    return render((batch/'固定产品动作基线.txt').read_text('utf-8'),plan,bool(job.get('参考视频')))
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('batch',type=Path);args=parser.parse_args();run(args.batch)

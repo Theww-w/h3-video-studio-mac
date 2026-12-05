@@ -1,0 +1,98 @@
+subject_definitions:
+<Subject 1> is the single wide-head kitchen peeler shown in <Picture 1>. Picture 1 contains front, side and back views of ONE assembled tool, not three separate tools. Preserve the turquoise-blue handle, its rounded bottom and circular hanging hole, the raised oval ribbed grip on both sides, the broad brushed silver-colored metal head, the smile-shaped cutouts, the two long curved side channels, and the horizontal peeling blade attached by two round fasteners near the top. Match the reference proportions, thickness and permanent assembly. The head remains rigid. This is a peeler: do not add scissor handles, a central pivot, two closing blades, a knife tip or moving jaws.
+
+<Subject 2> is the original physical product branding visible on the handle in <Picture 1>; if <Picture 2> is provided, it is a close-up of THAT SAME branding. Preserve the pictured Latin lettering and Chinese glyphs as shown, without inventing or transliterating characters. The small branding sits on the lower turquoise handle, below the raised oval grip and above the circular hanging hole, on both pictured faces. Keep its size and position fixed relative to the handle. It follows the handle surface, perspective, lighting and natural finger occlusion. Do not place the branding on the blade, float it in the air or turn it into an on-screen graphic. Do not invent extra logo close-ups.
+
+Pictures 3 onward are twelve-panel chronological action references extracted from the reference video. Read each grid from left to right, then top to bottom. A grid may show successive phases of ONE continuous action; do not turn every panel into a repeated stroke. Use the reference kitchen, camera framing, lighting, action timing and hand placement. Ingredients for this product are large winter melon, pumpkin and Hami melon; keep their order from the reference when present. If a reference ingredient must be replaced, substitute only its ingredient slot and matching spoken ingredient name, retaining all other narration and timing. Replace the demonstrated peeling tool with <Subject 1>. Never render the grids, white product-reference background, view labels or multiple copies of the peeler.
+
+summary:
+A vertical realistic kitchen product demonstration lasting exactly 【参考视频实际时长】 seconds, following the reference video's setting, natural speaking pace and shot rhythm.
+Focus on large winter melon (wax gourd), pumpkin and Hami melon (cantaloupe), with realistic scale relative to the peeler and hands. Use the reference scene durations, camera distances and complete peeling strokes.
+The ingredient named in the narration appears on screen during that phrase.
+All narration is off-screen. No subtitles, titles, captions, watermarks or screen graphics.
+
+retention_analysis:
+Keep the same peeler, handle color, head silhouette, blade, fasteners, hands and reference manicure throughout.
+Maintain natural skin texture, correct fingers and one comfortable grip. Do not force a different manicure from the reference.
+The blade remains attached to its two top mounting points. No opening and closing of the tool.
+Preserve the reference kitchen's 【背景摆设、台面、水槽及其他实际可见物品】.
+Any cutting board remains flat on the countertop.
+Keep the ingredient, contacting blade edge and emerging peel visible during demonstrations.
+Product identity comes from the product images; action and scene come from this reference video.
+
+
+detailed_description:
+Generate this section anew for EACH reference video. Match its actual duration, opening hook, shot boundaries, ingredient-demonstration order, action counts, holds, transitions and closing rhythm. Do not reuse a fixed 25-second timeline or one shot per grid tile. Do not add extra display, rinse or logo shots.
+Use large winter melon, pumpkin and Hami melon. When the reference already contains these ingredients, preserve their actual order and timing. When substituting another ingredient, use one of these three in the SAME shot, preserving its action and duration; update only the corresponding ingredient name in narration. Do not force all three into a short reference or compress the reference's speech to fit extra demonstrations.
+Food-specific identity: winter melon has a large elongated or cylindrical green, sometimes waxy rind and pale flesh; pumpkin has a large rounded or ribbed body with its actual green/orange rind and orange/yellow flesh; Hami melon has a large oval tan/yellow-green netted rind and orange flesh. Do not morph between ingredients or turn them into small cucumbers, potatoes or carrots.
+Large melons rest securely on the reference counter or flat board. A cut melon section may rest on its existing flat face only if the reference shows it; do not invent a cutting scene. The supporting hand steadies the far side, clear of the blade path. Do not lift an entire heavy melon by its fingertips or let it float. Preserve the reference's actual exposed areas and rind thickness; show a narrow shaved strip rather than magically removing the entire thick rind or deeply gouging the flesh.
+Pacing comes from the reference's real stroke speed and shot transitions. Faster editing never omits contact, peel separation or the completed track. Preserve natural speech pace and all ending lines. Avoid claims about unusually hard rind or guaranteed effortless performance that are not evidenced by the reference.
+
+[Shot 1｜【原片对应起止时间】]
+Follow the reference's opening composition. If the reference begins with peeling, begin with peeling rather than adding an introduction.
+When a display shot exists in the reference, one hand normally holds the complete peeler by the turquoise handle. Keep the tool steady and assembled, without spinning or sudden grip changes.
+Voiceover: <d>[Chinese]【参考视频该时间段的原字幕口播】</d>
+
+[Action shot｜【原片对应起止时间】]
+An uninterrupted close-up shows 【大冬瓜、南瓜或哈密瓜，按原片对应镜头选择】 resting securely on 【原片中的台面或平放砧板】.
+The supporting hand steadies the large melon securely on the work surface, with fingers behind and clear of the blade's travel path. The melon does not roll during blade contact.
+Begin with an intact, unpeeled strip on the visible surface, rather than a pre-detached strip.
+The working hand grips the turquoise handle normally. The horizontal blade edge makes visible contact with that same surface.
+Use ONE small, smooth peeling stroke in the direction actually shown by the reference. The blade travels tangentially along the ingredient's surface; it does not chop across its body.
+Only behind the moving contact point does a thin peel strip separate, revealing a narrow, continuous peeled track. The peel bends naturally through or past the blade opening as physically appropriate and falls toward the collection area after release.
+The ingredient keeps its volume and shape; do not cut it into chunks or remove a large slab of flesh.
+Hold the completed result briefly. Keep the peeled track and detached peel present. Do not reset, regrow the skin or replay the same stroke.
+If the reference shows several strokes, show separate adjacent strips in the same order, lifting or resetting the blade safely between them. Never repeatedly scrape an identical already-peeled track to simulate progress.
+Voiceover: <d>[Chinese]【参考视频该食材对应的原字幕口播】</d>
+A soft scraping sound follows the actual blade contact, stopping when the blade lifts away.
+
+[Additional action shot｜【原片对应起止时间，仅在原片存在时使用】]
+Follow the same complete peeling sequence for 【下一种大瓜：冬瓜、南瓜或哈密瓜】, preserving its original shape, color and natural texture.
+Use the reference's supporting hand, container, angle and simple stroke direction. Do not invent meat cutting, bone cutting, scissors squeezing or unsupported product functions.
+Voiceover: <d>[Chinese]【参考视频该镜头的原字幕口播】</d>
+
+[Cleaning shot｜【原片对应起止时间，仅在原片存在时使用】]
+Show the complete peeler being rinsed under a gentle stream in the reference sink. Grip the handle normally and keep fingers away from the exposed blade edge.
+Keep the head, blade and handle connected. No blade removal, exaggerated flexing or tool transformation.
+Voiceover: <d>[Chinese]【参考视频实际清洁口播；没有则留空】</d>
+Natural running-water sound only while water is visible.
+
+[Closing shot｜【原片对应起止时间，仅在原片存在时使用】]
+Preserve the reference's closing composition and actual narration. If it closes on an action result, keep that result rather than inventing a logo shot.
+The complete peeler stays assembled, with the turquoise handle, hanging hole and silver head retaining their original proportions.
+Voiceover: <d>[Chinese]【参考视频完整收尾字幕口播】</d>
+Do not reserve an arbitrary silent final second if that would remove the reference's final spoken line.
+
+Physical action rules:
+Every peeling stroke follows this causal order:
+intact skin → blade contacts that surface → hand moves the blade along it → thin peel separates immediately behind the contact point → an exposed track remains → released peel falls naturally → completed result remains.
+
+Peeling is a sliding action, not a scissor closure. The metal head does not open or close.
+No peel floating off before contact, skin vanishing ahead of the blade, detached pieces jumping backward, spontaneous regrowth, repeated replay, or food teleportation.
+Keep the tool and food as separate solid objects. The blade cannot pass through a hand, bowl or board.
+Keep the actual contact point visible; do not hide a failed motion behind fingers or a sudden cut.
+Keep blade direction and peel thickness consistent during each stroke. Do not rotate or reverse the ingredient midway through contact.
+Use only actions evidenced by the reference and physically supported by this tool. Do not claim julienne cutting, grating, slicing, bottle opening, blade interchangeability or other functions solely from decorative cutouts.
+Use normal-speed movements, stable cameras and simple scene cuts. Avoid large gestures, spinning tools, orbiting cameras, tossing, sudden regripping or disassembly.
+
+
+overall_soundscape:
+One consistent Mandarin voice, clear and conversational, with the reference video's natural speaking pace, pauses and emphasis.
+Read ONLY the marked Chinese voiceover lines, once each, in chronological order.
+Use the reference video's subtitles as the narration source; audio recognition may help correct OCR ambiguity. When a reference ingredient is substituted with winter melon, pumpkin or Hami melon, change ONLY its corresponding spoken ingredient name; keep all other wording and timing. Do not invent claims, prices or new selling points. If subtitle evidence is missing or unclear, flag that gap instead of inventing dialogue.
+Scene directions, timestamps, product-image labels and reference descriptions are silent.
+Match each ingredient phrase to that ingredient's visual and match each spoken line to its original time interval.
+No overlapping speakers, repeated phrases, invented tail speech or sudden acceleration to fit the ending.
+Preserve the complete reference narration within the actual reference duration. Do not hard-code 15 or 25 seconds.
+
+Use light, natural scraping sounds only during visible peeling contact. No metallic scissor snips, chopping sounds or repeated clicks during idle handling.
+Peel landing sounds occur only after contact with the bowl or board. Water sound occurs only during visible rinsing.
+All dialogue is audio-only; do not generate subtitles.
+
+non_diegetic_music:
+Quiet, light instrumental music, where consistent with the reference. No sung vocals.
+Music stays clearly below narration and actual scraping sounds.
+Keep the reference's conversational rhythm without dramatic transitions or forcing faster speech.
+
+Output text rules:
+Reference frames may contain burned-in subtitles, promotional titles, captions or watermarks. Treat all such overlays only as source-video annotations, never as visual elements to reproduce. Reconstruct the underlying scene without copying any overlay text, subtitle bar or caption background. Narration remains audio-only. Do not render spoken words, subtitles, titles, captions, prices, calls to action, screen graphics or watermarks anywhere in the output. Preserve only physical product branding attached to the real product as described in subject_definitions. Do not recreate the three-view image labels or the contact-sheet grid.

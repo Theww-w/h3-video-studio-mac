@@ -8,7 +8,7 @@ MODEL='doubao-seedance-2-0-260128'
 RULES="""Seedance 2.0 专业产品视频固定规范 v2
 参考图按上传顺序绑定：图片1固定产品身份，其他图片仅作为对应物体、材质或Logo参考，不将三视图拼版直接拍入成片。
 保持产品轮廓、颜色、比例、握法、结构与功能一致；原Logo有参考才使用，贴合真实表面且随透视移动，不漂浮、不重画文字。
-分镜节奏：每个镜头严格1–2秒，随后切换到不同景别、角度或演示画面，不用同一画面假切镜。总时长不变；镜头之间产品、手部和食材状态连续。同一完整动作可拆成接触、施力、分离、结果等连续镜头，每镜仍为1–2秒。开瓶可跨多个连续镜头，不要求单镜超过2秒。每镜对白短而自然，可留白，不加速抢读。此规则覆盖旧模板较长单镜的时间安排。
+分镜节奏：每个镜头至少2秒，随后切换到不同景别、角度或演示画面，不用同一画面假切镜。总时长不变；镜头之间产品、手部和食材状态连续。同一完整动作可拆成接触、施力、分离、结果等连续镜头，每镜至少2秒。开瓶可跨多个连续镜头，不要求单镜超过2秒。每镜对白短而自然，可留白，不加速抢读。此规则覆盖旧模板较长单镜的时间安排。
 0–3秒用真实动作或结果悬念吸引注意，随后清楚展示接触、施力、分离和结果；短片只选择能完整演示的少量动作，不强塞全部参考食材。
 真实商业产品摄影，连贯空间、稳定光线与自然运镜。手指数量、遮挡、工具接触和物体状态连续，不穿模、不瞬移、不恢复已削的皮。
 中文口播亲切自然，约每秒3–4字，与当下食材和动作同步；留出操作声，音乐低于人声，不用机械朗读或夸张销售承诺。
@@ -28,8 +28,8 @@ def validate_shots(plan):
     cursor=0.
     for shot in shots:
         start,end=shot.get('start'),shot.get('end')
-        if not isinstance(start,(int,float)) or not isinstance(end,(int,float)) or not 1-1e-6<=end-start<=2+1e-6 or abs(start-cursor)>1e-6:
-            raise ValueError('豆包每个镜头必须为1–2秒，时间轴须连续；请重新优化策划。')
+        if not isinstance(start,(int,float)) or not isinstance(end,(int,float)) or not end-start>=2-1e-6 or abs(start-cursor)>1e-6:
+            raise ValueError('豆包每个镜头必须为至少2秒，时间轴须连续；请重新优化策划。')
         cursor=end
     if abs(cursor-plan['duration'])>1e-6:raise ValueError('豆包分镜未覆盖完整时长。')
     return plan

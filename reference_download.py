@@ -7,6 +7,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 def download_reference(url, folder, ffmpeg_dir=None):
+    from link_documents import extract_links
+    import re
+    matches=re.findall(r'https?://[^\s<>\"\u3000]+',url)
+    if matches:url=matches[0].rstrip('，。；！？,;!?)）]')
     url=url.strip()
     parsed=urlsplit(url)
     if parsed.scheme not in ('http','https') or not parsed.hostname or parsed.username or parsed.password:

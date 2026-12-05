@@ -1,7 +1,7 @@
 """Local product profiles never contain API credentials."""
 import json,shutil,time
 from pathlib import Path
-FIELDS=['随机20到30秒','固定分镜指定文件','固定分镜说明','产品分类','产品型号','视频类型','创作允许重新设计','九图模式','九图产品图','九图酒瓶图','九图Logo图','水果参考图库','产品','平台','素材目录','产品图片','产品合图','Logo细节图','固定模板配置','固定图文批次','固定参考图','创作参考图片','创作要求','创作功能规则','创作参考视频','创作指定秒数']
+FIELDS=['产品颜色图库','随机产品颜色','显示在产品选择','AI自由策划','H3时长策略','H3指定秒数','H3随机时长','豆包指定秒数','豆包固定方案','固定提示词直出','全文固定提示词文件','固定食材顺序','随机20到30秒','固定分镜指定文件','固定分镜说明','产品分类','产品型号','视频类型','创作允许重新设计','九图模式','九图产品图','九图酒瓶图','九图Logo图','水果参考图库','产品','平台','素材目录','产品图片','产品合图','Logo细节图','固定模板配置','固定图文批次','固定参考图','创作参考图片','创作要求','创作功能规则','创作参考视频','创作指定秒数']
 def save_profile(home,name,config):
  folder=Path(home)/'产品方案'/name;folder.mkdir(parents=True,exist_ok=True)
  data={k:config[k] for k in FIELDS if k in config}
@@ -31,7 +31,9 @@ VIDEO_TYPES=['功能演示','口播带货','剧情种草','使用教程','细节
 def catalog(home):
  home=Path(home);rows=[]
  for p in (home/'产品方案').glob('*/方案.local.json'):
-  d=json.loads(p.read_text());name=d.get('产品',p.parent.name)
+  d=json.loads(p.read_text())
+  if d.get('显示在产品选择') is False:continue
+  name=d.get('产品',p.parent.name)
   category=d.get('产品分类') or ('削皮器' if '削皮' in name else '剪刀' if '剪' in name else '其他产品')
   rows.append({'方案':p.parent.name,'分类':category,'型号':d.get('产品型号',name),'类型':d.get('视频类型','功能演示')})
  return rows

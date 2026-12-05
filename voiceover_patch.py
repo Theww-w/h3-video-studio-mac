@@ -20,6 +20,6 @@ def merge(raw,base):
 def warnings(plan):
     rows=[]
     for s in plan['shots']:
-        count=len(re.findall(r'[\u4e00-\u9fff]',s['voiceover']));span=s['end']-s['start'];low=max(1,int(span*2.3));high=int(max(0,span-.15)*4)
+        count=len(re.findall(r'[\u4e00-\u9fff]',s['voiceover']));span=s['end']-s['start'];low=max(1,int(span*2.0));high=int(max(0,span-.4)*3.4)
         if not low<=count<=high:rows.append({'开始':s['start'],'结束':s['end'],'汉字数':count,'建议范围':[low,high],'提醒':'口播偏短或偏密，成片需核对实际覆盖与自然语速；未仅因建议字数拦截。'})
     return rows

@@ -1,0 +1,3 @@
+"""Visual-only findings from the user-provided 1.mp4; no inferred audio claims."""
+PLANNING="参考上传1.mp4的简洁商品演示语言：同一厨房固定近景，一个食材一次清楚短动作，结果出现立即衔接下一镜。保持当前固定时间轴；不要复制原片可能含混的开瓶接触。食材口播先点名当前食材，再接一个可见结果，短句明亮自然；不用连续报菜名或重复同一句口号。原片声音未核实，不声称复制其原声、语速或BPM。"
+VISUAL="Reference-learned visual direction: a stable close three-quarter view in the fixed kitchen; the same hands, product scale, soft daylight and uncluttered background throughout. Each ingredient shot contains one readable short peeling stroke and its visible result, then a clean direct cut. Keep the complete rigid product head and blade contact in frame. Maintain the assigned shot times and image identities. Do not copy uncertain opener geometry from the example video."

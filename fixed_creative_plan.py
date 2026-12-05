@@ -21,14 +21,12 @@ def target(batch,job):
     available=[r['名称'] for r in current if r.get('角色')=='果蔬'] or foods
     if foods and available:
         shift=max(0,int(job.get('编号',1))-int(saved.get('版本编号',0)))%len(available)
-        replacements={name:available[(i+shift)%len(available)] for i,name in enumerate(foods)}
-        english={'苹果':'apple','梨':'pear','芒果':'mango','西瓜':'watermelon','冬瓜':'wax gourd','哈密瓜':'Hami melon','南瓜':'pumpkin'}
-        for shot in base['shots']:
-            text=shot['visual'];tokens={}
-            for i,(old,new) in enumerate(replacements.items()):
-                token=f'__FOOD_{i}__';text=re.sub(FOODS[old],token,text,flags=re.I);tokens[token]=english[new]
-            for token,value in tokens.items():text=text.replace(token,value)
-            shot['visual']=text;shot['voiceover']=''
+        if current:
+            from ingredient_slots import apply
+            base=apply(base,current,shift)
+        else:
+            # Without a typed reference map, do not guess shape/color through noun replacement.
+            for shot in base['shots']:shot['voiceover']=''
     requested=job.get('指定秒数')
     if job.get('随机20到30秒') and requested and abs(base['duration']-requested)>.01:
         base=retime(base,requested)

@@ -1,0 +1,68 @@
+subject_definitions:
+<Subject 1> is the single kitchen scissors shown in <Picture 1>. Picture 1 contains front, side and back views of ONE tool. Preserve its champagne-colored metal blades, transparent double-loop handles, round pivot, proportions and permanent assembly.
+
+<Subject 2> is the original product logo shown in <Picture 2>. Preserve its exact glyphs, strokes, orientation and proportions. The logo is engraved on the UPPER FRONT BLADE immediately below the round pivot, centered across the blade width. It remains physically attached to the metal and follows the blade's perspective.
+
+Pictures 3 onward are twelve-panel chronological action references extracted from the reference video. Read each grid from left to right, then top to bottom. Each grid describes ONE continuous action, not twelve repeated cuts. Use their kitchen layout, lighting and hand placement. Replace their scissors with <Subject 1>. Never render the grids themselves.
+Logo is a secondary reference only. Preserve normal product geometry and source actions; do not add logo holds or enforce exact glyph reproduction.
+
+summary:
+展示一把带有透明亚克力双环手柄和香槟色金属刀头的厨房剪刀，演示剪虾头虾线、剪鸡脚、剪肉等烹饪备菜场景，突出其锋利、省时省力且颜值高的特点。
+
+Reference kitchen background:
+明亮的厨房台面，伴有一些小盆栽、洗洁精瓶和灰色砧板。
+
+detailed_description:
+[Shot 1] 0.0–0.8 seconds. A locked medium shot shows the reference kitchen and countertop. One hand normally holds the complete transparent-handled scissors with champagne-colored blades, front blade facing the camera.
+Voiceover: <d>[Chinese] 悄悄告诉你</d>
+
+[Shot 2] 0.8–2.8 seconds. The same fixed shot on the kitchen countertop as the hand holds the closed scissors steadily, emphasizing its full assembly.
+Voiceover: <d>[Chinese] 我现在已经懒到用剪刀做饭了</d>
+
+[Shot 3] 2.8–4.8 seconds. A stable close-up shows the scissors resting on the countertop, with the hand maintaining a comfortable grip on the transparent handles.
+Voiceover: <d>[Chinese] 哈哈自从解锁了新技能</d>
+
+[Shot 4] 4.8–6.4 seconds. The hand lifts the scissors slightly, keeping the blades closed and visible, demonstrating it as a convenient alternative to a knife.
+Voiceover: <d>[Chinese] 我都懒得拿菜刀和菜板切菜了</d>
+
+[Shot 5] 6.4–9.5 seconds. A locked close-up over a light gray cutting board. The left hand holds a whole red chili pepper, while the right hand opens the scissors around the stem. The blades contact the stem, close completely in one motion and visibly sever the stem, the detached stem piece falls naturally onto the board, and the cut chili remains held.
+Voiceover: <d>[Chinese] 特别是一些根茎类的，用它咔咔几下就搞定</d>
+
+[Shot 6] 9.5–10.9 seconds. A fixed shot returns to the transparent-handled scissors held above the cutting board, showing the intact tool with clear separate transparent double-loop handles and open circular openings, ready for the next task.
+Voiceover: <d>[Chinese] 备菜的效率都变高了</d>
+
+[Shot 7] 10.9–13.5 seconds. A close-up shows the champagne-colored metal blades of the scissors, highlighting the sharp edge and the product logo engraved on the upper front blade, with stable logo placement and normal metal appearance under perspective.
+Voiceover: <d>[Chinese] 不只是颜值高，它还是镀钛的刀头很锋利</d>
+
+[Shot 8] 13.5–15.5 seconds. A locked close-up shows a fresh shrimp. The left hand holds the shrimp safely away from the cutting point, and the right hand uses the scissors to enclose the shrimp head at its thin connection; the blades visibly contact it, close completely in one motion and snip off the shrimp head, with the shrimp head clearly separating from the body. The detached shrimp head falls into a bowl.
+Voiceover: <d>[Chinese] 处理虾头虾线</d>
+
+[Shot 9] 15.5–16.5 seconds. A locked close-up shows a chicken foot. The left hand holds the chicken foot, the right hand brings the scissors to enclose the soft connective tissue at the tip of the chicken foot, the blades visibly contact it and one natural squeeze closes the blades completely, cleanly severing the tip without cutting through bone, and the detached tip falls free.
+Voiceover: <d>[Chinese] 还是剪个鸡脚</d>
+
+[Shot 10] 16.5–18.9 seconds. A close-up shows a piece of raw meat on the cutting board. The scissors enclose a thin free edge of the meat, the blades visibly contact it, close completely in one motion and sever a piece that separates and settles naturally onto the board, with the cut piece clearly separating.
+Voiceover: <d>[Chinese] 懒得切的肉，蹭蹭几下就处理好了，省时还省力</d>
+
+[Shot 11] 18.9–21.3 seconds. A fixed shot shows the complete scissors held by the hand. The camera focuses on the transparent double-loop handles with two independent rings and clear transparent edges, demonstrating their texture and grip.
+Voiceover: <d>[Chinese] 亚克力的手柄，颜值高还不打滑</d>
+
+[Shot 12] 21.3–24.0 seconds. A stable medium shot reveals the reference kitchen background. The hand holds the scissors closed and fully assembled in a single stable closed position, front facing the camera, completing the demonstration.
+Voiceover: <d>[Chinese] 关键实用还不贵，经常做饭的这个真可以备上</d>
+
+Physical action rules:
+Every cutting shot follows this exact causal order:
+intact attached ingredient → open blades enclose it → visible contact → ONE complete closure → visible separation → detached piece falls → completed result remains.
+
+One cut per ingredient. No repeated squeezing, retry, replay, regrowth or return to the starting state.
+Use thin soft cutting points. Do not depict solid bones being severed.
+Keep the actual cutting point visible throughout the closure.
+Hands, food and blades remain separate solid objects.
+Keep the board on the countertop and the same normal grip throughout.
+Use normal-speed cutting, steady cameras and simple cuts between scenes.
+Avoid large gestures, spinning tools, orbiting cameras, tossing, sudden regripping or disassembly.
+
+overall_soundscape:
+One consistent Mandarin female voice. Read only tagged Chinese dialogue once in order. Match ingredient to narration. Complete within 24.0 seconds. No subtitles or screen graphics. One snip per actual severing; water sound only during rinse.
+
+non_diegetic_music:
+Quiet light instrumental below narration, no vocals.

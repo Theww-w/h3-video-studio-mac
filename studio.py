@@ -20,8 +20,12 @@ def write(p,s):
     p.write_text(s,encoding='utf-8')
 def save(p,obj):
     write(p,json.dumps(obj,ensure_ascii=False,indent=2))
-def read(p):
-    return json.loads(p.read_text(encoding='utf-8'))
+_READ_REQUIRED=object()
+def read(p,default=_READ_REQUIRED):
+    try:return json.loads(Path(p).read_text(encoding='utf-8'))
+    except (FileNotFoundError,json.JSONDecodeError):
+        if default is _READ_REQUIRED:raise
+        return default
 def digest(p):
     with p.open('rb') as f:
         return hashlib.file_digest(f,'sha256').hexdigest()
@@ -690,6 +694,8 @@ def gui():
     win.configure(bg=base)
     style=ttk.Style(win)
     style.theme_use('clam')
+    from browser_scrollbars import install as install_scrollbars
+    install_scrollbars(win,style)
     def font(size,b=False): return ('PingFang SC' if sys.platform=='darwin' else 'Microsoft YaHei UI',-size,'bold' if b else 'normal')
     from PIL import ImageDraw, ImageTk
     button_images=[]
@@ -798,18 +804,18 @@ def gui():
                     canvas.create_line(px-dx,py-dy,qx-dx,qy-dy,fill='#d1e7d9',tags='dust')
         win.after(45,draw_particles)
     head=panel(win,base,padx=0,pady=0)
-    head.pack(fill='x',padx=30,pady=(26,0))
+    head.pack(fill='x',padx=28,pady=(18,0))
     brand=panel(head,base)
     brand.pack(side='left')
-    label(brand,'小顽意',30,ink,True).pack(anchor='w')
-    label(brand,'让好产品，自然出镜',12,muted).pack(anchor='w',pady=(5,0))
+    label(brand,'小顽意',25,ink,True).pack(side='left')
     utility=panel(head,base)
     utility.pack(side='right',anchor='center')
-    style.configure('TNotebook',background=base,borderwidth=0)
-    style.configure('TNotebook.Tab',background=pale,foreground=muted,font=font(14,True),padding=(20,10))
-    style.map('TNotebook.Tab',background=[('selected','#dceee2')],foreground=[('selected',ink)])
-    notebook=ttk.Notebook(win)
-    notebook.pack(fill='both',expand=True,padx=24,pady=(20,24))
+    navigation_body=panel(win,base)
+    navigation_body.pack(fill='both',expand=True,padx=24,pady=(20,24))
+    style.configure('Sidebar.TNotebook',background=base,borderwidth=0)
+    style.layout('Sidebar.TNotebook.Tab',[])
+    notebook=ttk.Notebook(navigation_body,style='Sidebar.TNotebook')
+    notebook.pack(side='left',fill='both',expand=True)
     viewport=panel(notebook,base)
     notebook.add(viewport,text='自动制作')
     page_canvas=tk.Canvas(viewport,bg=base,highlightthickness=0)
@@ -1331,26 +1337,8 @@ def gui():
         except (OSError,ValueError) as error:mb.showerror('参考图上传',str(error),parent=win)
 
     def template_variables_dialog():
-        config=read(HOME/'自动工作.local.json')
-        path=Path(config['固定模板配置'])
-        data=read(path)
-        template=(path.parent/data['文件']).read_text('utf-8')
-        pinned_file=Path(config.get('素材目录',str(HOME)))/'创作优胜版.json'
-        if pinned_file.is_file():
-            frozen=Path(read(pinned_file)['提示词'])
-            if frozen.is_file():template=frozen.read_text('utf-8')
-        form=tk.Toplevel(win)
-        form.title('DeepSeek 提示词规范')
-        form.geometry('780x650')
-        form.configure(bg=base)
-        label(form,'产品动作规范／已固定优胜版提示词',18,ink,True).pack(anchor='w',padx=20,pady=16)
-        text=tk.Text(form,wrap='word',bg=base,fg=ink,font=font(13),padx=16,pady=16)
-        scroll=ttk.Scrollbar(form,orient='vertical',command=text.yview)
-        scroll.pack(side='right',fill='y')
-        text.configure(yscrollcommand=scroll.set)
-        text.pack(fill='both',expand=True,padx=20,pady=(0,20))
-        text.insert('1.0',template)
-        text.configure(state='disabled')
+        from unified_settings import open_prompt_versions
+        return open_prompt_versions(win,HOME)
 
     def regenerate_selected():
         selection=queue.selection()
@@ -1479,88 +1467,7 @@ def gui():
         ttk.Button(form,text='保存单价',command=apply,style='Go.TButton').pack(anchor='e',pady=(18,0))
 
     def automatic_settings():
-        path=HOME/'自动工作.local.json'
-        config=read(path) if path.is_file() else {}
-        form=tk.Toplevel(win)
-        form.title('批量生成设置')
-        form.configure(bg=base,padx=24,pady=20)
-        label(form,'批量生成',22,ink,True).pack(anchor='w',pady=(0,16))
-        variables=[]
-        for title,value in [('同时运行任务数（1–3）',config.get('同时任务数',1))]:
-            label(form,title,14,muted).pack(anchor='w',pady=(8,4))
-            variable=tk.StringVar(value=str(value))
-            ttk.Entry(form,textvariable=variable,font=font(16)).pack(fill='x')
-            variables.append(variable)
-        from delivery import settings as delivery_settings
-        output_config=delivery_settings(HOME)
-        label(form,'成片保存文件夹（短视频与长片分别保存）',14,muted).pack(anchor='w',pady=(16,4))
-        output_var=tk.StringVar(value=output_config.get('保存目录',''))
-        ttk.Entry(form,textvariable=output_var,font=font(14),width=48).pack(fill='x')
-        def choose_output():
-            folder=fd.askdirectory(title='选择成片保存文件夹',parent=form)
-            if folder:output_var.set(folder)
-        ttk.Button(form,text='选择文件夹',command=choose_output).pack(anchor='w',pady=(6,0))
-        auto_merge=tk.BooleanVar(value=output_config.get('自动合并',True))
-        ttk.Checkbutton(form,text='满意视频自动合并为 2–3 分钟长片（保留全部短视频）',variable=auto_merge).pack(anchor='w',pady=(12,0))
-        label(form,'仅在预览中点“满意”后收录；同产品同平台按确认顺序拼接，满 120 秒导出。',12,muted).pack(anchor='w',pady=(6,0))
-        def configure_runninghub():
-            secret=simpledialog.askstring('导入 RunningHub API','粘贴 RunningHub API Key，仅保存到本机钥匙串。',show='*',parent=form)
-            if not secret:return
-            secret=secret.strip()
-            if any(c.isspace() for c in secret) or not 16<=len(secret)<=256:
-                return mb.showerror('RunningHub','请粘贴完整的 API Key，不要粘贴链接或工作流 ID。',parent=form)
-            result=subprocess.run(['/usr/bin/security','add-generic-password','-U','-s','H3Studio.RunningHub','-a',os.environ.get('USER','user'),'-w',secret],capture_output=True)
-            if result.returncode:
-                return mb.showerror('RunningHub','钥匙串保存失败。',parent=form)
-            os.environ['RUNNINGHUB_API_KEY']=secret
-            mb.showinfo('RunningHub','API 密钥已导入本机。新启动的自动队列将使用此密钥；有效性在提交时核对。',parent=form)
-        ttk.Button(form,text='导入 / 更换 RunningHub API',command=configure_runninghub,style='Soft.TButton').pack(anchor='w',pady=(16,0))
-        def apply():
-            try:
-                folder=output_var.get().strip()
-                if folder:
-                    directory=Path(folder).expanduser()
-                    directory.mkdir(parents=True,exist_ok=True)
-                    import tempfile
-                    with tempfile.TemporaryFile(dir=directory):pass
-                    folder=str(directory.resolve())
-                parallel=int(variables[0].get())
-                if not 1<=parallel<=3:
-                    raise ValueError('同时任务数为 1–3。')
-                current=read(path) if path.is_file() else {}
-                current.pop('自动提交上限',None)
-                current['同时任务数']=parallel
-                save(HOME/'成片保存.local.json',{'保存目录':folder,'自动合并':auto_merge.get()})
-                save(path,current)
-                form.destroy()
-                status.config(text=f'批量设置已保存：同时 {parallel} 条，新视频自动排队处理。')
-            except (ValueError,OSError) as error:
-                mb.showerror('批量设置',str(error),parent=form)
-        def configure_deepseek():
-            secret=simpledialog.askstring('DeepSeek 自动优化','输入 DeepSeek API 密钥，保存到本机钥匙串。生成片下载后自动优化口播稿。',show='*',parent=form)
-            if not secret:
-                return
-            try:
-                from studio_extensions import validate_deepseek_key
-                secret=validate_deepseek_key(secret)
-            except ValueError as error:
-                return mb.showerror('DeepSeek',str(error),parent=form)
-            result=subprocess.run(['/usr/bin/security','add-generic-password','-U','-s','H3Studio.DeepSeek','-a',os.environ.get('USER','user'),'-w',secret],capture_output=True)
-            if result.returncode:
-                mb.showerror('DeepSeek','钥匙串保存失败。',parent=form)
-            else:
-                current=read(path) if path.is_file() else {}
-                queue_path=Path(current.get('素材目录',str(HOME)))/'自动队列.json'
-                if queue_path.is_file():
-                    queue=read(queue_path)
-                    for item in queue.values():
-                        if item.get('DeepSeek状态')=='失败':
-                            item.pop('DeepSeek状态',None)
-                            item.pop('DeepSeek错误',None)
-                    save(queue_path,queue)
-                mb.showinfo('DeepSeek','密钥验证通过并已保存。失败的优化将自动重试。',parent=form)
-        ttk.Button(form,text='配置 DeepSeek 密钥',command=configure_deepseek,style='Soft.TButton').pack(anchor='w',pady=(16,0))
-        ttk.Button(form,text='保存设置',command=apply,style='Go.TButton').pack(anchor='e',pady=(20,0))
+        return creative_setup(False)
 
     def automatic_work():
         nonlocal monitor_stop
@@ -1906,7 +1813,7 @@ def gui():
     button(tools,'宫格抽帧',action_dialog,'Dark').pack(side='left',padx=4)
     button(tools,'DeepSeek',deepseek_dialog,'Dark').pack(side='left',padx=4)
     button(tools,'固定模板',template_variables_dialog,'Dark').pack(side='left',padx=4)
-    button(utility,'参考图上传',product_logo_settings,'Dark').pack(side='left',padx=(0,8))
+    # Reference images are managed in the unified settings gallery.
     button(utility,'打开结果',open_history,'Dark').pack(side='left')
     button(production,'确认规则',reuse,'Dark').pack(side='left',padx=8)
     button(production,'RunningHub',runninghub_dialog,'Dark').pack(side='left')
@@ -1915,7 +1822,7 @@ def gui():
     button(bar,'只做参考包',lambda:start('pack'),'Soft',11).pack(side='right',padx=10)
     button(bar,'运行样片',lambda:start('demo'),'Plain').pack(side='left')
     button(utility,'费用统计',cost_settings,'Dark').pack(side='left',padx=(8,0))
-    button(utility,'生成设置',automatic_settings,'Dark').pack(side='left',padx=(8,0))
+    button(utility,'创作与生成设置',automatic_settings,'Dark').pack(side='left',padx=(8,0))
     def open_fixed_assets():
         config=read(HOME/'自动工作.local.json')
         folder=config.get('固定图文批次')
@@ -1923,102 +1830,82 @@ def gui():
         else:mb.showinfo('固定图文素材','尚未设置固定图文素材。',parent=win)
     button(production,'固定图文素材',open_fixed_assets,'Dark').pack(side='left',padx=(8,0))
     upload_button=button(input_buttons,'设置参考图片',upload_local_videos,'Soft',16)
-    upload_button.pack(side='left',padx=(0,12))
+    # Keep the legacy action handle for queued callbacks; upload controls live in unified settings.
     button(input_buttons,'粘贴视频链接',download,'Soft',16).pack(side='left',padx=(0,12))
     document_button=button(input_buttons,'导入链接文档',import_link_document,'Soft',16)
     document_button.pack(side='left')
-    button(input_area,'提示词规范',template_variables_dialog,'Plain').pack(anchor='w',pady=(12,0))
+    # Prompt details remain in settings only.
     def launch_creative(reference,images,brief,parent=None,feedback='',unlock=False):
         try:
             from creative_versions import create,launch
             batch=create(HOME,reference,images,brief,parent=parent,feedback=feedback,unlock=unlock)
             launch(HOME,batch)
-            status.config(text='新版本已入队：DeepSeek策划 → 所选渠道生成 → AI检查当前成片。')
+            status.config(text='新版本已入队：固定图文 → 所选API渠道生成 → AI检查当前成片。')
         except Exception as error:mb.showerror('一键创作',str(error),parent=win)
 
-    def creative_setup(run_after=False):
-        config=read(HOME/'自动工作.local.json')
-        dialog=tk.Toplevel(win);dialog.title('创作设置 · 生成渠道与参考图');dialog.configure(bg=base);dialog.geometry('760x780');dialog.minsize(620,500)
-        canvas=tk.Canvas(dialog,bg=base,highlightthickness=0);scroll=ttk.Scrollbar(dialog,orient='vertical',command=canvas.yview);scroll.pack(side='right',fill='y');canvas.pack(side='left',fill='both',expand=True);canvas.configure(yscrollcommand=scroll.set)
-        form=tk.Frame(canvas,bg=base,padx=24,pady=20);window=canvas.create_window(0,0,window=form,anchor='nw')
-        form.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')));canvas.bind('<Configure>',lambda e:canvas.itemconfigure(window,width=e.width))
-        dialog.bind('<MouseWheel>',lambda e:canvas.yview_scroll(-int(e.delta) if abs(e.delta)<10 else -int(e.delta/120),'units'))
-        label(form,'图片固定产品身份；有对标视频时再添加',20,ink,True).pack(anchor='w',pady=(0,12))
-        provider=tk.StringVar(value=config.get('视频生成渠道','RunningHub'))
-        label(form,'视频生成渠道',14,ink,True).pack(anchor='w')
-        ttk.Combobox(form,textvariable=provider,values=['RunningHub','豆包API','豆包网页登录'],state='readonly').pack(fill='x',pady=6)
-        account_model=tk.StringVar(value=config.get('豆包账号模型','Seedance 2.0 Mini'))
-        ttk.Combobox(form,textvariable=account_model,values=['Seedance 2.5','Seedance 2.5 Flash','Seedance 2.0','Seedance 2.0 Fast','Seedance 2.0 Mini'],state='readonly').pack(fill='x',pady=4)
-        label(form,'账号模式生成Skill＋提示词＋参考图发送包；自动发送尚未接通。',11,muted).pack(anchor='w')
-        label(form,'内置Skill：豆包图生视频｜每镜1–2秒 · 自然口播 · 无字幕',11,muted).pack(anchor='w')
-        def show_skill():
-            import subprocess
-            subprocess.Popen(['/usr/bin/open',str(HOME/'skills/doubao-seedance-mp4/SKILL.md')])
-        ttk.Button(form,text='查看内置豆包 Skill',command=show_skill).pack(anchor='w',pady=4)
-        model=tk.StringVar(value=config.get('豆包模型','doubao-seedance-2-0-260128'))
-        ttk.Entry(form,textvariable=model).pack(fill='x')
-        label(form,'豆包API：Seedance 2.0，4–15整数秒；需火山方舟开通模型权限。',11,muted).pack(anchor='w')
-        def set_doubao_key():
-            secret=simpledialog.askstring('豆包 API 密钥','输入火山方舟API Key（保存在本机钥匙串）',show='*',parent=form)
-            if not secret:return
-            import subprocess,os
-            result=subprocess.run(['/usr/bin/security','add-generic-password','-U','-s','H3Studio.Doubao','-a',os.environ.get('USER','user'),'-w',secret.strip()],capture_output=True)
-            status.config(text='豆包API密钥已保存。' if result.returncode==0 else '密钥保存失败，请检查钥匙串。')
-        ttk.Button(form,text='配置豆包 API 密钥',command=set_doubao_key).pack(anchor='w',pady=4)
-        def open_doubao():
-            import webbrowser
-            webbrowser.open('https://www.doubao.com/chat/')
-            mb.showinfo('豆包账号网页','使用浏览器已登录账号；额度和模型以页面为准。当前工作站尚不支持网页自动上传、提交和下载。若要全自动，请选择豆包API。账号方式不会调用API扣费。',parent=form)
-        ttk.Button(form,text='打开豆包账号网页',command=open_doubao).pack(anchor='w',pady=4)
-        def open_client():
-            import subprocess
-            subprocess.Popen(['/usr/bin/open','-a','Doubao'])
-            status.config(text='已打开本机豆包客户端，登录与生成状态以客户端显示为准。')
-        ttk.Button(form,text='打开已登录豆包客户端',command=open_client).pack(anchor='w',pady=4)
-        label(form,'对标视频（选填，可留空）',13,muted).pack(anchor='w',pady=(0,4))
-        reference=tk.StringVar(value=config.get('创作参考视频',''))
-        ttk.Entry(form,textvariable=reference,width=65).pack(fill='x')
-        def pick_video():
-            value=fd.askopenfilename(title='选择创作参考视频',filetypes=[('视频','*.mp4 *.mov *.mkv *.webm *.m4v')],parent=form)
-            if value:reference.set(value)
-        ttk.Button(form,text='添加对标视频（选填）',command=pick_video).pack(anchor='w',pady=8)
-        ttk.Button(form,text='清空视频 · 仅用图片',command=lambda:reference.set('')).pack(anchor='w',pady=(0,8))
-        images_changed=[False]
-        images=list(config.get('创作参考图片') or config.get('固定参考图') or config.get('产品图片',[]))
-        image_note=label(form,f'已选 {len(images)} 张图片；第一张为产品三视图',13,muted);image_note.pack(anchor='w')
-        def pick_images():
-            values=fd.askopenfilenames(title='选择1–9张图片，先选产品图，再选食材/场景图',filetypes=[('图片','*.png *.jpg *.jpeg *.webp')],parent=form)
-            if values:
-                images_changed[0]=True;images[:]=values;image_note.config(text=f'已选 {len(images)} 张；第一张：{Path(images[0]).name}')
-        ttk.Button(form,text='更换参考图片',command=pick_images).pack(anchor='w',pady=8)
-        label(form,'本版创意方向（产品结构和动作规范不会重写）',14,ink).pack(anchor='w',pady=(12,4))
-        brief=tk.StringVar(value=config.get('创作要求','大冬瓜削皮，正常接触、滑动和薄皮分离。设计有吸引力但不夸大的口播。'))
-        ttk.Entry(form,textvariable=brief,width=65).pack(fill='x')
-        label(form,'视频时长',14,ink).pack(anchor='w',pady=(12,4))
-        seconds_mode=tk.StringVar(value='随机20–30秒' if config.get('随机20到30秒') else '指定秒数' if config.get('创作指定秒数') else 'AI自动安排')
-        ttk.Combobox(form,textvariable=seconds_mode,values=['随机20–30秒','AI自动安排','指定秒数'],state='readonly').pack(anchor='w')
-        seconds_var=tk.StringVar(value=str(config.get('创作指定秒数') or 10))
-        ttk.Spinbox(form,from_=1,to=30,increment=1,textvariable=seconds_var,width=12).pack(anchor='w',pady=6)
-        label(form,'指定1–30秒；改变固定版时长会重新优化镜头与口播，旧版保留。',12,muted).pack(anchor='w')
-        unlock=tk.BooleanVar(value=config.get('创作允许重新设计',False))
-        ttk.Checkbutton(form,text='已有满意优胜版时，仍重新设计时长、场景和口播',variable=unlock).pack(anchor='w',pady=12)
-        label(form,'API创作使用 DeepSeek 和所选视频渠道；每版单独计费。\nAI选择1–30秒，不保证流量。生成后AI检查当前成片并给出提示词建议，满意后由你固定。',12,muted).pack(anchor='w')
-        def apply():
-            if reference.get().strip() and not Path(reference.get().strip()).is_file():return mb.showerror('创作设置','选填的视频不存在，请更换或清空；图片创作不需要视频。',parent=form)
-            if not images:return mb.showerror('创作设置','请选择产品参考图片。',parent=form)
+    client_upload_busy=[False]
+    def upload_fixed_to_doubao():
+        if read(HOME/'自动工作.local.json').get('AI自由策划'):return idea_creation_dialog()
+        if client_upload_busy[0]:
+            status.config(text='豆包客户端上传进行中，请勿重复点击。');return
+        client_upload_busy[0]=True
+        status.config(text='正在打开豆包并上传固定参考图与提示词；请暂时不要操作鼠标键盘。完成后自动核对并尝试发送一次。')
+        def done(message):
+            client_upload_busy[0]=False
+            status.config(text=message)
+        def work():
             try:
-                from creative_versions import duration_setting
-                seconds=duration_setting({'创作指定秒数':seconds_var.get() if seconds_mode.get()=='指定秒数' else None})
-            except ValueError as error:return mb.showerror('创作时长',str(error),parent=form)
-            if provider.get()!='RunningHub' and seconds_mode.get()=='随机20–30秒':return mb.showerror('时长','20–30秒随机目前用于RunningHub H3；豆包2.0请选择4–15秒。',parent=form)
-            if provider.get() in ('豆包API','豆包网页登录') and seconds is not None and (not 4<=seconds<=15 or seconds!=int(seconds)):return mb.showerror('豆包时长','Seedance 2.0请选择4–15整数秒；AI自动默认10秒。',parent=form)
-            current=read(HOME/'自动工作.local.json');current.update({'随机20到30秒':seconds_mode.get()=='随机20–30秒','视频生成渠道':provider.get(),'豆包账号模型':account_model.get(),'豆包模型':model.get().strip(),'创作参考视频':reference.get(),'创作参考图片':images,'创作要求':brief.get(),'创作允许重新设计':unlock.get(),'创作指定秒数':seconds});
-            if images_changed[0]:current['九图模式']=False
-            save(HOME/'自动工作.local.json',current)
-            dialog.destroy()
-            if run_after:launch_creative(reference.get(),images,brief.get(),unlock=unlock.get())
-            else:status.config(text='创作参考已保存，下次点击“一键创作1版”直接运行。')
-        ttk.Button(form,text='保存并创作1版' if run_after else '保存创作设置',command=apply,style='Go.TButton').pack(anchor='e',pady=(16,0))
+                from doubao_client import prepare_fixed,upload
+                folder=prepare_fixed(HOME);result=upload(folder)
+                message=result['状态']+'。'+result.get('提醒','')
+                win.after(0,lambda:done(message))
+            except Exception as error:
+                message='豆包上传未完成：'+str(error)
+                win.after(0,lambda:done(message))
+        import threading
+        threading.Thread(target=work,daemon=True).start()
+
+    def idea_creation_dialog():
+        config=read(HOME/'自动工作.local.json')
+        form=tk.Toplevel(win);form.title('基础想法 → AI提示词 → 豆包草稿');form.geometry('780x560');form.minsize(640,480);form.configure(bg=base)
+        label(form,'写一句想法，自动整理成豆包提示词',20,ink,True).pack(anchor='w',padx=22,pady=(20,8))
+        label(form,'单独创作，使用豆包参考图与时长；如已选参考视频，会先抽帧分析。DeepSeek API会计费，完成后自动上传图文，核对模型与14秒后尝试发送一次。',12,muted).pack(anchor='w',padx=22,pady=(0,12))
+        text=tk.Text(form,height=7,wrap='word',bg=base,fg=ink,font=font(14),padx=12,pady=12);text.pack(fill='both',expand=True,padx=22)
+        label(form,'例如：明亮厨房，突出冬瓜削皮和笑脸开瓶，口播像朋友分享，节奏轻快。',12,muted).pack(anchor='w',padx=22,pady=8)
+        message=label(form,'当前豆包独立时长：'+str(config.get('豆包指定秒数',14))+'秒。客户端模型和时长以界面为准。',12,muted);message.pack(anchor='w',padx=22)
+        controls=tk.Frame(form,bg=base);controls.pack(fill='x',padx=22,pady=18)
+        result_folder=[None]
+        def open_result():
+            if result_folder[0]:subprocess.Popen(['/usr/bin/open',str(result_folder[0])])
+        ttk.Button(controls,text='查看本次提示词与记录',command=open_result).pack(side='left')
+        def start_idea():
+            idea=text.get('1.0','end-1c').strip()
+            if not idea:return message.config(text='请先输入基础想法。')
+            if client_upload_busy[0]:return message.config(text='客户端上传正在运行，请稍后。')
+            client_upload_busy[0]=True;go.config(state='disabled');text.config(state='disabled')
+            def update(value):
+                if form.winfo_exists():message.config(text=value,wraplength=max(400,form.winfo_width()-50))
+                status.config(text=value)
+            def done(folder,error):
+                client_upload_busy[0]=False
+                if form.winfo_exists():go.config(state='normal');text.config(state='normal')
+                if error:update('未完成：'+error+'。不会自动重试或提交视频。')
+                else:
+                    result_folder[0]=folder;update('图文已处理，提交结果请查看发送清单；不重复发送。')
+            def work():
+                try:
+                    from idea_prompt import generate_and_upload
+                    folder=generate_and_upload(HOME,idea,progress=lambda value:win.after(0,update,value));win.after(0,done,folder,None)
+                except Exception as error:win.after(0,done,None,str(error))
+            threading.Thread(target=work,daemon=True).start()
+        go=ttk.Button(controls,text='AI写提示词并上传豆包',command=start_idea);go.pack(side='right')
+
+    def creative_setup(run_after=False):
+        from unified_settings import open_settings
+        def saved(config,start):
+            status.config(text='创作与生成设置已保存；H3与豆包图片、提示词、时长分别管理。')
+            if start:one_click_creative()
+        return open_settings(win,HOME,saved,upload_fixed_to_doubao,run_after)
 
     def creative_download_references(urls):
         status.config(text=f'准备下载 {len(urls)} 个创作参考视频；下载后不会自动扣费生成。')
@@ -2026,7 +1913,7 @@ def gui():
             if files:
                 config=read(HOME/'自动工作.local.json');config['创作参考视频']=str(files[0]);config['创作参考视频列表']=[str(p) for p in files];save(HOME/'自动工作.local.json',config)
             message=f'已下载 {len(files)} 条参考，失败 {len(errors)} 条。'
-            if files:message+=' 第一条已设为创作参考，可在“创作设置”更换，再点“一键创作1版”。'
+            if files:message+=' 已自动抽取12宫格；第一条已设为参考视频，与当前产品图一起用于制作。'
             if errors:message+=' '+errors[0]
             status.config(text=message)
             (mb.showerror if not files else mb.showinfo)('创作参考下载',message,parent=win)
@@ -2036,7 +1923,10 @@ def gui():
                 folder=HOME/'创作参考下载'/hashlib.sha256(url.encode()).hexdigest()[:16]
                 try:
                     existing=next((p for p in folder.glob('*') if p.suffix.lower() in ('.mp4','.mov','.mkv','.webm')),None)
-                    path=existing or download_reference(url,folder,HOME/'runtime');probe(path);files.append(path)
+                    path=existing or download_reference(url,folder,HOME/'runtime');probe(path)
+                    from creative_versions import sample_sheet
+                    sample_sheet(path,folder/'参考视频12宫格.png')
+                    files.append(path)
                 except Exception as error:
                     value=str(error)
                     errors.append('抖音下载需要有效的浏览器Cookie，目前未接入。' if 'cookies' in value.lower() else value[:220])
@@ -2058,6 +1948,9 @@ def gui():
 
     def one_click_creative():
         config=read(HOME/'自动工作.local.json')
+        if config.get('工作方式')=='账号':
+            if config.get('账号入口','豆包客户端')=='豆包客户端':return upload_fixed_to_doubao()
+            webbrowser.open('https://www.doubao.com/chat/');status.config(text='已打开豆包网页；网页自动上传尚未接通。');return
         images=config.get('创作参考图片') or config.get('固定参考图') or config.get('产品图片',[])
         if not images or any(not Path(p).is_file() for p in images):return creative_setup(True)
         launch_creative(config.get('创作参考视频') or None,config.get('创作参考图片') or config.get('固定参考图',[]),config.get('创作要求',''),unlock=config.get('创作允许重新设计',False))
@@ -2106,15 +1999,72 @@ def gui():
             except Exception as error:win.after(0,done,None,str(error))
         threading.Thread(target=work,daemon=True).start()
 
+    source_bar=panel(input_area)
+    source_bar.pack(fill='x',pady=(12,0))
+    source_description=label(source_bar,'',12,muted)
+    def refresh_source_description():
+        c=read(HOME/'自动工作.local.json');ref=c.get('创作参考视频')
+        source_description.config(text='参考视频：'+Path(ref).name if ref else '当前：产品图片 / 想法创作')
+    def select_reference_video():
+        value=fd.askopenfilename(title='选择参考视频，自动抽帧用于复刻',filetypes=[('视频','*.mp4 *.mov *.mkv *.webm *.m4v')],parent=win)
+        if not value:return
+        c=read(HOME/'自动工作.local.json');c['创作参考视频']=value;save(HOME/'自动工作.local.json',c);refresh_source_description()
+        status.config(text='参考视频已选好；制作时抽帧，并结合当前产品参考图策划。')
+    def clear_reference_video():
+        c=read(HOME/'自动工作.local.json');c['创作参考视频']='';save(HOME/'自动工作.local.json',c);refresh_source_description()
+    button(source_bar,'上传参考视频 · 复刻',select_reference_video,'Soft').pack(side='left',padx=(0,10))
+    button(source_bar,'仅图片 / 想法创作',clear_reference_video,'Soft').pack(side='left',padx=(0,10))
+    source_description.pack(side='left');refresh_source_description()
+    channel_bar=panel(input_area)
+    channel_bar.pack(fill='x',pady=(12,0))
+    label(channel_bar,'生成方式',13,ink,True).pack(side='left',padx=(0,12))
+    def current_channel():
+        c=read(HOME/'自动工作.local.json')
+        return '豆包客户端' if c.get('工作方式')=='账号' else '豆包 API' if c.get('视频生成渠道')=='豆包API' else 'H3 · RunningHub'
+    channel_choice=tk.StringVar(value=current_channel())
+    channel_box=ttk.Combobox(channel_bar,textvariable=channel_choice,values=['H3 · RunningHub','豆包 API','豆包客户端'],state='readonly',width=24)
+    channel_box.pack(side='left')
+    channel_hint=label(channel_bar,'',12,muted);channel_hint.pack(side='left',padx=14)
+    def change_channel(event=None):
+        c=read(HOME/'自动工作.local.json');choice=channel_choice.get()
+        c['工作方式']='账号' if choice=='豆包客户端' else 'API'
+        if choice=='豆包客户端':c['账号入口']='豆包客户端'
+        else:c['视频生成渠道']='RunningHub' if choice=='H3 · RunningHub' else '豆包API'
+        save(HOME/'自动工作.local.json',c)
+        channel_hint.config(text='上传图文草稿，客户端内提交' if choice=='豆包客户端' else '14秒 · 使用豆包API' if choice=='豆包 API' else '使用H3时长设置 · RunningHub生成')
+        status.config(text='已切换生成方式：'+choice+'；运行中任务不变。')
+    channel_box.bind('<<ComboboxSelected>>',change_channel)
+    channel_hint.config(text='当前：'+channel_choice.get())
     creative_row=panel(input_area)
     creative_row.pack(fill='x',pady=(12,0))
     button(creative_row,'一键创作 1 版',one_click_creative,'Go',16).pack(side='left')
-    button(creative_row,'创作设置',lambda:creative_setup(False),'Soft').pack(side='left',padx=12)
-    label(creative_row,'AI创作 → AI看成片 → 优化或固定',13,muted).pack(side='left')
+    button(creative_row,'上传到豆包客户端',upload_fixed_to_doubao,'Soft').pack(side='left',padx=8)
+    button(creative_row,'想法创作 · 自动上传',idea_creation_dialog,'Soft').pack(side='left',padx=8)
+    def open_product_materials():
+        from product_assets_ui import open_library
+        return open_library(win,HOME,client_upload_busy)
+    button(creative_row,'所有产品素材库',open_product_materials,'Soft').pack(side='left',padx=8)
+    def submit_latest_client():
+        from doubao_submit import submit
+        folders=sorted((HOME/'豆包客户端发送').glob('*/发送清单.json'),key=lambda p:p.stat().st_mtime)
+        if not folders:return mb.showinfo('豆包提交','先生成并上传一份图文草稿。',parent=win)
+        folder=folders[-1].parent
+        if client_upload_busy[0]:return
+        client_upload_busy[0]=True
+        def done(message):client_upload_busy[0]=False;status.config(text=message)
+        def work():
+            try:
+                result=submit(folder);win.after(0,done,result['状态'])
+            except Exception as error:win.after(0,done,'未提交：'+str(error))
+        threading.Thread(target=work,daemon=True).start()
+    button(creative_row,'核对并提交豆包草稿',submit_latest_client,'Soft').pack(side='left',padx=8)
+
+    label(input_area,'选好产品与素材后，点「开始制作视频」。首次使用先完成右上角设置。',12,muted).pack(anchor='w',pady=(8,0))
     from product_profiles import catalog,VIDEO_TYPES
     profile_name=tk.StringVar(value=read(HOME/'自动工作.local.json').get('当前产品方案','削皮器'))
     from scroll_toolbar import create as scroll_toolbar
-    product_row=scroll_toolbar(input_area,base)
+    product_row=tk.Frame(input_area,bg=base)
+    product_row.pack(fill='x',pady=(12,0))
     category_var=tk.StringVar();model_var=tk.StringVar();type_var=tk.StringVar()
     selectors=[]
     for title,variable,width in [('产品分类',category_var,12),('产品型号',model_var,22),('视频类型',type_var,13)]:
@@ -2125,18 +2075,20 @@ def gui():
         if category_var.get() not in categories:category_var.set(categories[0] if categories else '')
         models=sorted({r['型号'] for r in rows if r['分类']==category_var.get()});selectors[1].configure(values=models)
         if model_var.get() not in models:model_var.set(models[0] if models else '')
-        kinds=sorted({r['类型'] for r in rows if r['分类']==category_var.get() and r['型号']==model_var.get()});selectors[2].configure(values=kinds)
+        kinds=['功能演示','口播带货','剧情种草','使用教程','细节展示'];selectors[2].configure(values=kinds)
         if type_var.get() not in kinds:type_var.set(kinds[0] if kinds else '')
-        match=next((r for r in rows if (r['分类'],r['型号'],r['类型'])==(category_var.get(),model_var.get(),type_var.get())),None)
+        match=next((r for r in rows if (r['分类'],r['型号'])==(category_var.get(),model_var.get())),None)
         if match:profile_name.set(match['方案'])
     for box in selectors:box.bind('<<ComboboxSelected>>',refresh_profiles)
     current=next((r for r in catalog(HOME) if r['方案']==profile_name.get()),None)
-    if current:category_var.set(current['分类']);model_var.set(current['型号']);type_var.set(current['类型'])
+    if current:category_var.set(current['分类']);model_var.set(current['型号']);type_var.set(read(HOME/'自动工作.local.json').get('视频类型',current['类型']))
     refresh_profiles()
     def switch_profile():
         try:
             from product_profiles import switch
             config=switch(HOME,profile_name.get())
+            config['视频类型']=type_var.get()
+            save(HOME/'自动工作.local.json',config)
             status.config(text='已切换：'+category_var.get()+' / '+model_var.get()+' / '+type_var.get())
             input_hint.config(text='参考图、固定提示词和任务目录已切换；运行中任务保留原快照。')
         except Exception as error:mb.showerror('切换产品方案',str(error),parent=win)
@@ -2400,6 +2352,12 @@ def gui():
         launch(HOME,queue_paths[selected[0]])
         status.config(text='正在续查原任务，不会重复提交已有任务。')
     button(queue_footer,'续查创作任务',resume_creative_selected,'Plain').pack(side='left',padx=(8,0))
+    def doubao_api_status():
+        from doubao_task_status import open_window
+        selected=queue.selection()
+        batch=queue_paths.get(selected[0]) if len(selected)==1 else None
+        open_window(win,HOME,batch)
+    button(queue_footer,'豆包API任务状态',doubao_api_status,'Soft').pack(side='left',padx=8)
     button(queue_footer,'删除任务及文件',delete_selected_task,'Plain').pack(side='left',padx=(8,0))
     def retain_and_clear_completed():
         config=read(HOME/'自动工作.local.json')
@@ -2420,12 +2378,47 @@ def gui():
     if read(HOME/'自动工作.local.json').get('制作模式')!='视频图片AI创作':auto_button.pack(side='left',padx=(8,0))
     watch_button=button(bar,'批量监听',batch_watch,'Go')
     watch_button.pack(side='left',padx=(8,0))
-    # Wrap the complete action group into centered rows instead of a long scrolling strip.
-    footer_children=list(queue_footer.winfo_children())
-    for widget in footer_children:widget.pack_forget()
-    for index,widget in enumerate(footer_children):
-        widget.grid(row=index//4,column=index%4,padx=7,pady=6,sticky='ew')
-    for column in range(4):queue_footer.columnconfigure(column,weight=1,uniform='footer_actions')
+    # Beginner surface: hide legacy tools without deleting task data or callbacks.
+    def keep_buttons(container,names):
+        for child in container.winfo_children():
+            try:title=child.cget('text')
+            except tk.TclError:continue
+            if title not in names:child.pack_forget();child.grid_forget()
+    keep_buttons(utility,{'创作与生成设置','打开结果'})
+    keep_buttons(creative_row,{'一键创作 1 版','想法创作 · 自动上传','所有产品素材库','核对并提交豆包草稿'})
+    for child in creative_row.winfo_children():
+        try:
+            if child.cget('text')=='一键创作 1 版':child.config(text='开始制作视频')
+        except tk.TclError:pass
+    keep_buttons(controls,{'取消选中','优化提示词·生成下一版'})
+    keep_buttons(product_row,{'产品分类','产品型号','视频类型','切换方案','一键衔接成片','等候小游戏'})
+    # Combobox text is empty: the beginner filter must not hide these inputs.
+    for widget in list(product_row.winfo_children()):widget.pack_forget()
+    product_labels=[w for w in product_row.winfo_children() if isinstance(w,tk.Label) and w.cget('text') in {'产品分类','产品型号','视频类型'}]
+    for index,(title_widget,selector) in enumerate(zip(product_labels,selectors)):
+        title_widget.grid(row=0,column=index*2,sticky='w',padx=(0,8),pady=8)
+        selector.grid(row=0,column=index*2+1,sticky='ew',padx=(0,16),pady=8)
+        product_row.columnconfigure(index*2+1,weight=1)
+    action_column=0
+    for widget in product_row.winfo_children():
+        try:title=widget.cget('text')
+        except tk.TclError:continue
+        if title in {'切换方案','一键衔接成片','等候小游戏'}:
+            widget.grid(row=1,column=action_column,columnspan=2,sticky='w',pady=(4,8));action_column+=2
+    def choose_product(event=None):
+        refresh_profiles(event)
+        switch_profile()
+    for selector in selectors:selector.bind('<<ComboboxSelected>>',choose_product)
+
+    allowed={'豆包API任务状态','预览成片','AI看成片·优化建议','查看AI检查意见','识别成片音频','查看错误报告','续查创作任务','删除任务及文件'}
+    footer_children=[]
+    for widget in list(queue_footer.winfo_children()):
+        widget.pack_forget()
+        try:title=widget.cget('text')
+        except tk.TclError:continue
+        if title in allowed:footer_children.append(widget)
+    for index,widget in enumerate(footer_children):widget.grid(row=index//3,column=index%3,padx=7,pady=6,sticky='ew')
+    for column in range(3):queue_footer.columnconfigure(column,weight=1)
     install_particle_layers(win)
     win.after(0,draw_particles)
     win.update_idletasks()
@@ -2434,7 +2427,28 @@ def gui():
     win.after(0,animate_status)
     win.geometry(f'{min(1180,win.winfo_screenwidth()-80)}x{min(860,win.winfo_screenheight()-100)}')
 
+    def prepare_selected_product(identity):
+        try:
+            from product_profiles import switch
+            switch(HOME, identity)
+        except (OSError, ValueError) as error:
+            mb.showerror('切换产品方案', str(error), parent=win)
+            return
+        selected = next(row for row in catalog(HOME) if row['方案'] == identity)
+        category_var.set(selected['分类'])
+        model_var.set(selected['型号'])
+        type_var.set(selected['类型'])
+        refresh_profiles()
+        profile_name.set(identity)
+        notebook.select(viewport)
+        creative_setup()
+
+    from commerce_layout import configure as configure_commerce_layout
+    # Single production workspace: no selection/commerce pages or left navigation.
+    notebook.select(viewport)
+
     if '--layout-test' in sys.argv:
+        notebook.select(viewport)
         def check_layout():
             win.update_idletasks()
             for widget in (input_buttons,queue,footer_shell,status_row):
@@ -2442,7 +2456,8 @@ def gui():
                 assert widget.winfo_rootx()>=win.winfo_rootx()
                 assert widget.winfo_rootx()+widget.winfo_width()<=max(win.winfo_rootx()+win.winfo_width(),main.winfo_rootx()+main.winfo_width())
             assert notebook.index('end')==1
-            print('PASS main import actions, task table, footer bounds and automatic-only navigation',flush=True)
+            assert notebook.select()==str(viewport)
+            print('PASS production-only layout, import actions, task table and footer bounds',flush=True)
             win.destroy()
         win.after(500,check_layout)
     elif '--ui-test' in sys.argv: win.after(350,win.destroy)
@@ -2450,5 +2465,7 @@ def gui():
         win.after(500,automatic_work)
     win.mainloop()
 if __name__=='__main__':
+    from doubao_diagnostics import run_pending
+    run_pending(HOME)
     if '--demo' in sys.argv: print(run(*demo()))
     else: gui()
